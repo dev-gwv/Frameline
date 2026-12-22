@@ -3,7 +3,7 @@ import { createMiddleware } from 'hono/factory'
 import type { AppEnv, Env } from '../env'
 import type { RateLimitDecision } from '../do/rate-limiter'
 import { RateLimited } from '../lib/errors'
-import { clientIp } from '../lib/http'
+import { clientNet } from '../lib/http'
 
 /** Pluggable store: Workers Rate Limiting binding when available, else the RateLimiter Durable Object. */
 export interface RateLimitStore {
@@ -77,7 +77,7 @@ export function rateLimit(bucket: BucketConfig) {
 }
 
 // ── Buckets ───────────────────────────────────────────────────────────────────
-const ip = (c: Context<AppEnv>) => [`ip:${clientIp(c)}`]
+const ip = (c: Context<AppEnv>) => [`ip:${clientNet(c)}`]
 
 async function emailFromBody(c: Context<AppEnv>): Promise<string | null> {
   try {
@@ -103,6 +103,9 @@ const ipAndEmail = async (c: Context<AppEnv>) => {
   return [...ip(c), ...(e ? [`email:${e}`] : [])]
 }
 
+/** A studio's upload calls: start, parts and complete. */
+const isUpload = (c: Context<AppEnv>) => ['POST', 'PUT'].includes(c.req.method) && /^\/v1\/(events\/[^/]+\/uploads(\/|$)|uploads\/)/.test(c.req.path)
+
 export const limits = {
   /**
    * Every request, per IP -- except photo files. A wedding's guests share one venue Wi-Fi address, and a gallery
@@ -126,22 +129,26 @@ export const limits = {
   /** Token refresh, per IP. */
   refresh: rateLimit({ name: 'refresh', limit: 60, windowSec: 60, keys: ip }),
   /**
-   * Authenticated writes, per user. Not the web copies an upload sends (PUT /photos/:id/web): one per photo, so a
+   * Authenticated writes, per user. Not guests' (a whole wedding on the venue's Wi-Fi shared 120 a minute between
+   * them, so opening photos could block a guest from typing the PIN; publicGallery counts those per guest), nor
+   * signed server-to-server calls (every Studio AutoPilot company arrives from one address). Not the web copies an upload sends (PUT /photos/:id/web): one per photo, so a
    * 400-photo upload would hit 120 a minute; the global ceiling still caps them.
    */
   write: rateLimit({
     name: 'write', limit: 120, windowSec: 60, binding: 'RL_WRITE',
-    keys: (c) => (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) || (c.req.method === 'PUT' && /^\/v1\/photos\/[^/]+\/web$/.test(c.req.path)) ? [] : [`user:${c.get('user')?.id ?? clientIp(c)}`]),
+    keys: (c) => (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) || (c.req.method === 'PUT' && /^\/v1\/photos\/[^/]+\/web$/.test(c.req.path))
+      || /^\/v1\/(public|integrations|webhooks)\//.test(c.req.path) || isUpload(c) ? [] : [`user:${c.get('user')?.id ?? clientNet(c)}`]),
   }),
   /**
    * Guest gallery endpoints, per guest: their gallery session, else their device, else their IP. Per IP alone,
    * every guest on the venue's Wi-Fi shared one allowance. The global ceiling above still caps an address.
    */
   publicGallery: rateLimit({ name: 'public', limit: 300, windowSec: 60, binding: 'RL_PUBLIC', keys: guestKey }),
-  /** Gallery PIN attempts: 10 per 15 min per IP per event. */
-  pin: rateLimit({
-    name: 'pin', limit: 10, windowSec: 900,
-    keys: (c) => [`${clientIp(c)}:${c.req.param('shortId') ?? '-'}`],
-    message: 'Too many PIN attempts. Wait 15 minutes, or ask the photographer for the link.',
+  /** Upload calls, per user: two for every few photos, so a fast connection passed 120 a minute and the upload stopped. */
+  upload: rateLimit({ name: 'upload', limit: 900, windowSec: 60, keys: (c) => (isUpload(c) ? [`user:${c.get('user')?.id ?? clientNet(c)}`] : []) }),
+  /** Forms anyone can send without signing in (enquiries, access requests), per IP: they land in a studio's inbox. */
+  publicForm: rateLimit({
+    name: 'public-form', limit: 20, windowSec: 900, keys: ip,
+    message: 'Too many messages from this network. Wait a few minutes and try again.',
   }),
 }

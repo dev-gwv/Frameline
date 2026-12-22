@@ -1,14 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { ChevronDown, CircleHelp, LogOut, Search } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, CircleHelp, LogOut, Search } from 'lucide-react'
 import { fmt } from '@frameline/shared'
 import { Avatar, BottomSheet, LogoMark, Menu, Tip, cn, type MenuItem } from '@frameline/ui'
 import { useServerFeatures } from '../lib/api'
-import { useAuth } from '../lib/auth'
+import { useAuth, type SessionUser } from '../lib/auth'
 import { embedded, tellParent } from '../lib/embed'
 import { useStudio, useUsage } from '../lib/queries'
 import { CommandPalette } from './CommandPalette'
-import { ACCOUNT_NAV, MORE_NAV, PHONE_MORE_NAV, PHONE_TABS, PRIMARY_NAV, isActive, isMorePage, uploadTarget, withDrive, withSelling } from './nav'
+import { ACCOUNT_NAV, MORE_NAV, PHONE_MORE_NAV, PHONE_TABS, PRIMARY_NAV, isActive, forRole, isMorePage, uploadTarget, withDrive, withSelling } from './nav'
 import { UploadDock } from './UploadDock'
 
 const ROLE = { owner: 'Owner', editor: 'Editor', uploader: 'Uploader' } as const
@@ -54,6 +54,7 @@ export function AppShell() {
 function TopBar({ onSearch }: { onSearch: () => void }) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
+  const { user } = useAuth()
   const { payments, drive } = useServerFeatures()
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-surface pt-[env(safe-area-inset-top)]">
@@ -66,7 +67,7 @@ function TopBar({ onSearch }: { onSearch: () => void }) {
           {withSelling(PRIMARY_NAV, payments).map((it) => <TopLink key={it.to} to={it.to} active={isActive(it, pathname)}>{it.label}</TopLink>)}
           <Menu
             align="start" width={600} columns={2}
-            items={withDrive(MORE_NAV, drive).map((it): MenuItem => ({ label: it.label, description: it.description, icon: <it.icon size={17} />, onSelect: () => navigate(it.to) }))}
+            items={forRole(withDrive(MORE_NAV, drive), user?.role).map((it): MenuItem => ({ label: it.label, description: it.description, icon: <it.icon size={17} />, onSelect: () => navigate(it.to) }))}
             trigger={
               <button type="button" className={topLinkCls(isMorePage(pathname))}>
                 More <ChevronDown size={14} aria-hidden />
@@ -124,8 +125,11 @@ function useSignOut() {
   return async () => { await signOut(); navigate('/login', { replace: true }) }
 }
 
+/** A second shooter often has a studio of their own as well as the one that invited them. */
+const otherStudios = (u: SessionUser | null) => (u?.studios ?? []).filter((s) => s.id !== u?.studioId)
+
 function AccountMenu() {
-  const { user } = useAuth()
+  const { user, switchStudio } = useAuth()
   const studio = useStudio().data
   const navigate = useNavigate()
   const signOut = useSignOut()
@@ -140,7 +144,8 @@ function AccountMenu() {
         </div>
       }
       items={[
-        ...ACCOUNT_NAV.map((it): MenuItem => ({ label: it.label, icon: <it.icon size={16} />, onSelect: () => navigate(it.to) })),
+        ...otherStudios(user).map((s): MenuItem => ({ label: `Open ${s.name}`, description: 'Another studio you’re in', icon: <ArrowLeftRight size={16} />, onSelect: () => switchStudio(s.id) })),
+        ...forRole(ACCOUNT_NAV, user?.role).map((it): MenuItem => ({ label: it.label, icon: <it.icon size={16} />, onSelect: () => navigate(it.to) })),
         // Inside Studio AutoPilot the person signs out of Studio AutoPilot, not of this frame.
         ...(embedded ? [] : ['separator' as const, { label: 'Sign out', icon: <LogOut size={16} />, onSelect: () => void signOut() }]),
       ]}
@@ -175,7 +180,7 @@ function PhoneTabs({ onMore, moreOpen }: { onMore: () => void; moreOpen: boolean
 }
 
 function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
-  const { user } = useAuth()
+  const { user, switchStudio } = useAuth()
   const studio = useStudio().data
   const signOut = useSignOut()
   const { payments, drive } = useServerFeatures()
@@ -184,7 +189,7 @@ function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (v: bo
     <BottomSheet open={open} onOpenChange={onOpenChange} title="More">
       <h2 className="px-2 pb-2 pt-1 font-sans text-[16px] font-extrabold">More</h2>
       <div className="grid grid-cols-2 gap-1">
-        {withDrive(withSelling(PHONE_MORE_NAV, payments), drive).map((it) => (
+        {forRole(withDrive(withSelling(PHONE_MORE_NAV, payments), drive), user?.role).map((it) => (
           <Link key={it.to} to={it.to} onClick={() => onOpenChange(false)} className="flex min-h-[64px] items-start gap-2.5 rounded-control p-2 hover:bg-sunk">
             <span className="mt-0.5 text-ink-2"><it.icon size={18} /></span>
             <span className="min-w-0">
@@ -199,7 +204,8 @@ function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (v: bo
         <b className="block text-[13.5px]">{studio?.name ?? 'Your studio'}</b>
         <span className="block truncate text-[12px] text-ink-3">{user?.email}{user ? ` · ${ROLE[user.role]}` : ''}</span>
       </div>
-      {ACCOUNT_NAV.filter((it) => it.to !== '/settings/team').map((it) => (
+      {otherStudios(user).map((s) => <button key={s.id} type="button" onClick={() => switchStudio(s.id)} className={cn(row, 'w-full text-left')}><ArrowLeftRight size={18} className="text-ink-2" />Open {s.name}</button>)}
+      {forRole(ACCOUNT_NAV, user?.role).filter((it) => it.to !== '/settings/team').map((it) => (
         <Link key={it.to} to={it.to} onClick={() => onOpenChange(false)} className={row}><it.icon size={18} className="text-ink-2" />{it.label}</Link>
       ))}
       {!embedded && <button type="button" onClick={() => { onOpenChange(false); void signOut() }} className={cn(row, 'w-full text-left')}><LogOut size={18} className="text-ink-2" />Sign out</button>}

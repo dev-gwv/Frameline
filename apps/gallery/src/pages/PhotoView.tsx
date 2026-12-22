@@ -4,7 +4,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Download, Heart, Info, Link2, Loc
 import { Button, cn, Menu, Tip, useToast } from '@frameline/ui'
 import { displayUrl, fmt, toneCss, type Photo } from '@frameline/shared'
 import { useQueryClient } from '@tanstack/react-query'
-import { useHighlights, usePhotoList } from '../lib/queries'
+import { useHighlights, usePhotoList, usePhotosById } from '../lib/queries'
 import { useApi } from '../lib/api'
 import { SaleMark } from '../components/SaleWatermark'
 import { guest, snapshot } from '../lib/guest'
@@ -30,8 +30,8 @@ export function PhotoView() {
   const { toast } = useToast()
   const { event, studio, session, base, seeAll, matches, matchesLoading, ownIds } = useEventCtx()
 
-  // Which list we are stepping through. There's no single-photo endpoint for guests: the photo comes from its list.
-  const listAlbum = from === 'me' || from === 'fav' || from === 'highlights' ? undefined : from || 'all'
+  // Which list we are stepping through. A shared link names none: it opens just its photo, not a list of thousands.
+  const listAlbum = from === 'me' || from === 'fav' || from === 'highlights' ? undefined : from || undefined
   const albumList = usePhotoList(event.shortId, listAlbum, !!listAlbum && seeAll)
   const highlightList = useHighlights(event.shortId, from === 'highlights' && seeAll)
   const favList = useMemo(() => session.favourites.map((id) => session.favPhotos[id]).filter((p) => !!p).reverse(), [session.favourites, session.favPhotos])
@@ -41,8 +41,10 @@ export function PhotoView() {
     if (from === 'highlights') return highlightList.data ?? []
     return albumList.data ?? []
   }, [from, albumParam, matches, favList, highlightList.data, albumList.data])
-  const photo = list.find((p) => p.id === photoId) ?? matches?.find((p) => p.id === photoId) ?? session.favPhotos[photoId]
-  const loading = !photo && (from === 'me' ? matchesLoading : from === 'highlights' ? highlightList.isLoading : from === 'fav' ? false : seeAll && albumList.isLoading)
+  const listed = list.find((p) => p.id === photoId) ?? matches?.find((p) => p.id === photoId)
+  const one = usePhotosById(event.shortId, [photoId], seeAll && (!listed || from === 'fav'))
+  const photo = (from === 'fav' ? one.data?.[0] : undefined) ?? listed ?? one.data?.[0] ?? session.favPhotos[photoId]
+  const loading = !photo && (from === 'me' ? matchesLoading : from === 'highlights' ? highlightList.isLoading : from === 'fav' ? false : seeAll && one.isLoading)
 
   const idx = list.findIndex((p) => p.id === photoId)
   const prev = idx > 0 ? list[idx - 1] : undefined
@@ -142,7 +144,7 @@ export function PhotoView() {
 
   const rotation = photo?.rotation ?? 0
   const sideways = rotation === 90 || rotation === 270
-  const w0 = photo?.exif.width ?? 3, h0 = photo?.exif.height ?? 2
+  const w0 = photo?.exif.width || 3, h0 = photo?.exif.height || 2
   // The frame takes the turned shape; the image inside keeps its own and is rotated (Photo.rotation).
   const w = sideways ? h0 : w0, h = sideways ? w0 : h0
   const store = event.settings.storeEnabled
@@ -161,7 +163,7 @@ export function PhotoView() {
       </header>
 
       <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-0 sm:px-16"
-        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd} style={{ touchAction: 'pan-y' }}>
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd} style={{ touchAction: 'pan-y pinch-zoom' }}>
         {loading ? (
           <div className="shimmer aspect-[3/2] w-full max-w-3xl bg-side-2" />
         ) : !photo && seeAll ? (

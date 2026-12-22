@@ -1,5 +1,6 @@
 import { and, asc, eq } from 'drizzle-orm'
 import type { DB } from '../db/client'
+import type { Env } from '../env'
 import { schema } from '../db/client'
 import { Conflict, Unauthorized } from '../lib/errors'
 import { newId, nowIso } from '../lib/ids'
@@ -30,12 +31,14 @@ export async function link(db: DB, kind: Kind, externalId: string, localId: stri
 }
 
 /** Spends a token's jti, so a sign-in link cannot be opened twice. */
-export async function spendJti(kv: KVNamespace, claims: Pick<PartnerClaims, 'jti' | 'exp'>): Promise<void> {
-  const key = `partner:${STUDIO_AUTOPILOT}:jti:${claims.jti}`
-  if (await kv.get(key)) throw new Unauthorized('This link was already used. Open it again from Studio AutoPilot.', 'partner_token_used')
-  // Kept past the token's own expiry (plus the 30 s leeway verify allows); KV's floor is 60 s.
-  const ttl = Math.max(60, claims.exp - Math.floor(Date.now() / 1000) + 90)
-  await kv.put(key, '1', { expirationTtl: ttl })
+export async function spendJti(env: Pick<Env, 'RATE_LIMITER'>, claims: Pick<PartnerClaims, 'jti' | 'exp'>): Promise<void> {
+  // One hit allowed, counted by a Durable Object: KV takes up to a minute to agree with itself, so two opens at once
+  // (or from two countries) could both pass. Kept past the token's own expiry plus the 30 s leeway verify allows.
+  const seconds = Math.max(60, claims.exp - Math.floor(Date.now() / 1000) + 90)
+  const id = env.RATE_LIMITER.idFromName(`partner-jti:${STUDIO_AUTOPILOT}:${claims.jti}`)
+  if (!(await env.RATE_LIMITER.get(id).hit(1, seconds * 1000)).success) {
+    throw new Unauthorized('This link was already used. Open it again from Studio AutoPilot.', 'partner_token_used')
+  }
 }
 
 /** An address for someone whose email the partner has not confirmed: theirs to show, nobody's inbox. */

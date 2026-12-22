@@ -42,6 +42,8 @@ export interface EventSession {
   /** Guest chose "Continue on web" on the app interstitial. */
   webChosen?: boolean
   vip?: VipFlags
+  /** The VIP link this gallery was opened with: opened again when its session runs out, instead of asking for a PIN. */
+  vipCode?: string
   match?: FaceMatch
   favourites: ID[]
   /** Snapshots of favourited photos (for the Favourites page; no per-guest list endpoint). */
@@ -136,6 +138,14 @@ export function authFrom(session: GuestSession, prev?: GuestAuth): GuestAuth {
     guestId: session.guestId ?? prev?.guestId,
     expiresAt: Date.now() + session.expiresIn * 1000,
   }
+}
+
+/** Forgets a gallery on this phone: off the list, and its PIN and sign-in with it. */
+export function forgetGallery(shortId: string) {
+  const k = shortId.toUpperCase()
+  const { [k]: _gone, ...events } = state.events
+  commit({ ...state, events, recent: state.recent.filter((r) => r.shortId !== k) })
+  try { localStorage.removeItem(`frameline.guest.tokens.${k}`) } catch { /* storage unavailable */ }
 }
 
 export const authValid = (s: EventSession) => !!s.auth && s.auth.expiresAt > Date.now()

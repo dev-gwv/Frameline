@@ -99,6 +99,7 @@ export function createApp() {
   })
   v1.use('*', peekUser)
   v1.use('*', limits.write)
+  v1.use('*', limits.upload)
 
   v1.openapi(createRoute({
     method: 'get', path: '/meta', tags: ['Meta'], summary: 'API version and build',

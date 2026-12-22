@@ -12,6 +12,10 @@ const APP_LINE = '\n\nPrefer the app? Use code {Event ID}.'
 const WITH_APP = `Namaste! The photos from {Event name} are ready.\n\nOpen {Web gallery link} and enter PIN {PIN}.${APP_LINE}\n— {Studio name}`
 export const DEFAULT_TEMPLATE = FEATURES.phoneApp ? WITH_APP : WITH_APP.replace(APP_LINE, '')
 
+/** The message for one event: a gallery that asks for no PIN must not tell guests to enter one. */
+export const templateFor = (event: PhotoEvent, template: string) =>
+  event.settings.access === 'link-pin' ? template : template.replace(/,? and enter PIN \{PIN\}/g, '')
+
 export function loadTemplate() {
   try {
     const saved = localStorage.getItem(TEMPLATE_KEY)

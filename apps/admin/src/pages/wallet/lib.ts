@@ -1,3 +1,4 @@
+import { csvSafe } from '../guests/data'
 import { useCallback, useState } from 'react'
 import type { ChipTone } from '@frameline/ui'
 import { fmt, STORE_COMMISSION, type Order } from '@frameline/shared'
@@ -21,8 +22,8 @@ export function downloadFile(filename: string, content: string, mime = 'text/pla
 }
 
 const csvCell = (v: string | number | undefined | null) => {
-  const s = v === undefined || v === null ? '' : String(v)
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  const s = v === undefined || v === null ? '' : csvSafe(v)
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 export const toCsv = (rows: (string | number | undefined | null)[][]) => rows.map((r) => r.map(csvCell).join(',')).join('\n')
 export const downloadCsv = (filename: string, rows: (string | number | undefined | null)[][]) =>

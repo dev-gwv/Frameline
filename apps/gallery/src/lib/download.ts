@@ -1,3 +1,4 @@
+import { isLiveApi } from './api'
 import { watermarkAnchor, type Photo, type PublicEvent, type PublicStudio, type WatermarkSettings } from '@frameline/shared'
 
 /**
@@ -70,6 +71,8 @@ export async function renderPhoto(photo: Photo, opts: RenderOptions): Promise<Bl
       drewImage = true
     } catch { /* fall back to the tone */ }
   }
+  // The placeholder colours are for sample photos only: saving them as if they were the guest's photo loses it.
+  if (!drewImage && (photo.url || isLiveApi)) throw new Error('The photo didn’t load. Check your connection and try again.')
   if (!drewImage) {
     // Same geometry as CSS linear-gradient(<angle>deg, a, b 55%, c)
     const rad = (photo.tone.angle * Math.PI) / 180
@@ -146,17 +149,18 @@ export function saveBlob(blob: Blob, filename: string) {
 export const downloadName = (studio: PublicStudio, event: PublicEvent, photo: Photo, original: boolean) =>
   `${studio.handle}-${event.shortId}-${photo.filename.replace(/\.[a-z0-9]+$/i, '')}${original ? '' : '-web'}.jpg`
 
-/** Downloads photos one after another; reports progress and can be cancelled via the signal. */
+/** Downloads photos one after another; reports progress and can be cancelled via the signal. Returns how many failed. */
 export async function downloadPhotos(
   photos: Photo[], event: PublicEvent, opts: RenderOptions, onProgress: (done: number) => void, signal?: AbortSignal,
 ) {
   let done = 0
+  let failed = 0
   for (const p of photos) {
     if (signal?.aborted) break
-    await savePhoto(p, event, opts)
-    done++
+    // One photo that won't load must not stop the rest; a second try covers a dropped connection.
+    try { await savePhoto(p, event, opts).catch(() => savePhoto(p, event, opts)); done++ } catch { failed++ }
     onProgress(done)
     if (photos.length > 1) await new Promise((r) => setTimeout(r, 350))
   }
-  return done
+  return failed
 }

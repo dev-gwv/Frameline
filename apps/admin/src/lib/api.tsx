@@ -8,6 +8,13 @@ const STORAGE_KEY = 'frameline.mock.v1'
 /** Set to the API origin (e.g. http://localhost:8787) to use the real backend instead of sample data. */
 export const API_URL: string | undefined = import.meta.env.VITE_API_URL || undefined
 
+/** Which studio is open, for people in more than one (none stored = their first). */
+const STUDIO_KEY = 'frameline.studio'
+export const chosenStudio = (): string | undefined => { try { return localStorage.getItem(STUDIO_KEY) || undefined } catch { return undefined } }
+export function chooseStudio(id: string | undefined) {
+  try { if (id) localStorage.setItem(STUDIO_KEY, id); else localStorage.removeItem(STUDIO_KEY) } catch { /* storage unavailable */ }
+}
+
 export const tokenStore = storageTokenStore('frameline.tokens')
 
 /** Sample data in localStorage; other tabs' changes arrive through the `storage` event, so tabs don't overwrite each other. */
@@ -32,6 +39,7 @@ export function createApi(): FramelineApi {
   return createHttpApi({
     baseUrl: API_URL,
     tokens: tokenStore,
+    studioId: chosenStudio,
     guestTokens: storageGuestTokenStore(),
     payCheckout: payStudioCheckout,
     makeWebCopy,

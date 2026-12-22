@@ -1,5 +1,5 @@
 import { createRoute, z } from '@hono/zod-openapi'
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import { COUPONS, GST_RATE, PERIOD_DAYS, PLANS, planPrice } from '@frameline/shared'
 import { getDb, schema } from '../db/client'
 import { defaultNotificationPrefs, eventOut, purchaseOut, usageOut } from '../db/mappers'
@@ -14,6 +14,7 @@ import { LedgerEntry, NotificationPrefs, PendingPayment, Purchase, Role, TeamMem
 import { audit } from '../services/audit'
 import { creditWallet, debitWallet, recordPurchase } from '../services/billing'
 import { verifyCheckoutSignature } from '../services/orders'
+import { inIds } from '../lib/sql'
 import { grantStudioPurchase, openStudioPayment, paymentMode, settleStudioPayment } from '../services/payments'
 import { emit } from '../services/realtime'
 import { accessLabel } from './studio'
@@ -46,8 +47,8 @@ accountRoutes.openapi(createRoute({
   const st = await studioRow(db, m.studioId)
   const rows = await db.all<{ id: string; name: string; web: number; originals: number; guest: number }>(sql`
     SELECT e.id, e.name,
-      coalesce(sum(CASE WHEN a.kind != 'guest' AND p.quality = 'web' AND p.enhanced_from IS NULL THEN 1 ELSE 0 END), 0) AS web,
-      coalesce(sum(CASE WHEN a.kind != 'guest' AND p.quality = 'original' THEN 1 ELSE 0 END), 0) AS originals,
+      coalesce(sum(CASE WHEN a.kind != 'guest' AND p.quality = 'web' AND p.enhanced_from IS NULL AND p.copied_from IS NULL AND p.covered = 0 THEN 1 ELSE 0 END), 0) AS web,
+      coalesce(sum(CASE WHEN a.kind != 'guest' AND p.quality = 'original' AND p.copied_from IS NULL AND p.covered = 0 THEN 1 ELSE 0 END), 0) AS originals,
       coalesce(sum(CASE WHEN a.kind = 'guest' THEN 1 ELSE 0 END), 0) AS guest
     FROM events e LEFT JOIN photos p ON p.event_id = e.id AND p.deleted_at IS NULL LEFT JOIN albums a ON a.id = p.album_id
     WHERE e.studio_id = ${m.studioId} AND e.deleted_at IS NULL GROUP BY e.id ORDER BY e.created_at DESC`)
@@ -58,7 +59,8 @@ accountRoutes.openapi(createRoute({
   }, 200)
 })
 
-const csvCell = (v: string | number | null) => { const x = v === null ? '' : String(v); return /[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x }
+/** Text that a spreadsheet would run as a formula (an event named `=HYPERLINK(…)`) is kept as text by a leading '. */
+const csvCell = (v: string | number | null) => { const x = v === null ? '' : typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? `'${v}` : String(v); return /[",\r\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x }
 
 accountRoutes.openapi(createRoute({
   method: 'post', path: '/studio/usage/report', tags: ['Billing'], summary: 'Generate a usage report (CSV)', security,
@@ -113,11 +115,14 @@ accountRoutes.openapi(createRoute({
   const payWith = input.payWith
   const db = getDb(c.env.DB)
   const st = await studioRow(db, m.studioId)
-  if (st.planId === planId && st.planPeriod === period) throw new Conflict('You are already on this plan.', 'same_plan')
+  // A trial of a plan, or one that has ended, isn't having it: buying it must work.
+  const ended = Date.parse(st.validTill) < Date.now()
+  if (st.planId === planId && st.planPeriod === period && !st.onTrial && !ended) throw new Conflict('You are already on this plan.', 'same_plan')
   const current = PLANS.find((p) => p.id === st.planId)!
   const next = PLANS.find((p) => p.id === planId)!
   const remainingDays = Math.max(0, (Date.parse(st.validTill) - Date.now()) / DAY)
-  const credit = Math.round(planPrice(current, st.planPeriod) * Math.min(1, remainingDays / PERIOD_DAYS[st.planPeriod]))
+  // Nothing was paid for a trial, so its unused days are worth nothing.
+  const credit = st.onTrial ? 0 : Math.round(planPrice(current, st.planPeriod) * Math.min(1, remainingDays / PERIOD_DAYS[st.planPeriod]))
   const charged = Math.max(0, planPrice(next, period) - credit)
   const gstPaise = Math.round(toMinor(charged) * GST_RATE)
   const totalPaise = toMinor(charged) + gstPaise
@@ -227,7 +232,7 @@ accountRoutes.openapi(createRoute({
 accountRoutes.openapi(createRoute({
   method: 'post', path: '/studio/credits/spend', tags: ['Billing'], summary: 'Pay from the wallet', security,
   description: 'Debits the wallet: prepaid first, then store earnings, with one `credits-used` ledger line per pot (the response `entry` is the first). 402 when prepaid + earnings are short.',
-  middleware: [requireStudio('editor', 'spend credits'), idempotent] as const,
+  middleware: [requireStudio('owner', 'spend from the wallet'), idempotent] as const,
   request: { headers: IdempotencyHeader, body: body(z.object({ amount: z.number().positive().max(1_000_000).multipleOf(0.01), description: z.string().trim().min(1).max(200) })) },
   responses: { 200: json(z.object({ walletCredits: z.number(), entry: LedgerEntry })), ...problems(401, 402, 403, 422) },
 }), async (c) => {
@@ -295,17 +300,20 @@ accountRoutes.openapi(createRoute({
   const db = getDb(c.env.DB)
   const id = c.req.valid('param').id
   const patch = c.req.valid('json')
-  if (patch.eventIds?.length) {
-    const found = await db.select({ id: schema.events.id }).from(schema.events).where(and(eq(schema.events.studioId, m.studioId), inArray(schema.events.id, patch.eventIds.slice(0, 90))))
-    if (found.length !== new Set(patch.eventIds).size) throw new NotFound('One or more events')
+  /** The ids to keep: every one must be an event of this studio, except one they already had that was deleted since (dropped). */
+  const checkEvents = async (ids: string[] | undefined, held: string[]) => {
+    if (!ids?.length) return ids
+    const found = new Set((await db.select({ id: schema.events.id }).from(schema.events).where(and(eq(schema.events.studioId, m.studioId), inIds(schema.events.id, ids)))).map((e) => e.id))
+    if (ids.some((x) => !found.has(x) && !held.includes(x))) throw new NotFound('One or more events')
+    return [...new Set(ids)].filter((x) => found.has(x))
   }
-  const names = async (ids: string[]) => ids.length ? (await db.select({ name: schema.events.name }).from(schema.events).where(inArray(schema.events.id, ids.slice(0, 90)))).map((e) => e.name) : []
+  const names = async (ids: string[]) => ids.length ? (await db.select({ name: schema.events.name }).from(schema.events).where(inIds(schema.events.id, ids))).map((e) => e.name) : []
   const [row] = await db.select({ m: schema.memberships, u: schema.users }).from(schema.memberships).innerJoin(schema.users, eq(schema.users.id, schema.memberships.userId))
     .where(and(eq(schema.memberships.studioId, m.studioId), eq(schema.memberships.userId, id))).limit(1)
   if (row) {
     const role = patch.role ?? row.m.role
     if (row.m.role === 'owner' && role !== 'owner' && (await ownerCount(db, m.studioId)) <= 1) throw new Conflict('A studio needs at least one owner. Make someone else owner first.', 'last_owner')
-    const eventIds = role === 'uploader' ? (patch.eventIds ?? row.m.eventIds) : []
+    const eventIds = role === 'uploader' ? ((await checkEvents(patch.eventIds, row.m.eventIds)) ?? row.m.eventIds) : []
     await db.update(schema.memberships).set({ role, eventIds }).where(eq(schema.memberships.id, row.m.id)).run()
     audit(c, 'team.member_updated', { type: 'user', id }, { role, eventIds })
     emit(c, m.studioId, 'misc')
@@ -314,7 +322,7 @@ accountRoutes.openapi(createRoute({
   const [inv] = await db.select().from(schema.teamInvites).where(and(eq(schema.teamInvites.id, id), eq(schema.teamInvites.studioId, m.studioId))).limit(1)
   if (!inv || inv.acceptedAt) throw new NotFound('Team member', id)
   const role = patch.role ?? inv.role
-  const eventIds = role === 'uploader' ? (patch.eventIds ?? inv.eventIds) : []
+  const eventIds = role === 'uploader' ? ((await checkEvents(patch.eventIds, inv.eventIds)) ?? inv.eventIds) : []
   await db.update(schema.teamInvites).set({ role, eventIds }).where(eq(schema.teamInvites.id, id)).run()
   emit(c, m.studioId, 'misc')
   return c.json({ id, name: inv.email.split('@')[0], email: inv.email, role, access: `${accessLabel(role, await names(eventIds))} · invite pending`, lastActive: '', eventIds, pending: true }, 200)

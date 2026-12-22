@@ -1,4 +1,5 @@
 import sharp from 'sharp'
+import { LIMITS, openImage } from './image.ts'
 
 /**
  * Download renditions made on request: upright, turned by the studio's rotation, resized to the long edge and,
@@ -43,11 +44,14 @@ export function watermarkSvg(W: number, H: number, wm: WatermarkSpec): Buffer {
 
 export async function renderDownload(original: Buffer, opts: { size: number; rotation?: number; watermark?: WatermarkSpec }): Promise<Buffer> {
   // EXIF orientation first, then the studio's own turn (multiples of 90).
-  let img = sharp(await sharp(original).rotate().toBuffer())
+  // Unpacked pixels in between: each step used to save a JPEG at quality 80, and the losses added up.
+  const { source } = await openImage(original)
   const turn = (((opts.rotation ?? 0) % 360) + 360) % 360
-  if (turn) img = sharp(await img.rotate(turn).toBuffer())
-  const resized = await img.resize(opts.size, opts.size, { fit: 'inside', withoutEnlargement: true }).toBuffer({ resolveWithObject: true })
-  let out = sharp(resized.data)
+  let img = sharp(source, LIMITS).autoOrient().flatten({ background: '#ffffff' })
+  if (turn) img = img.rotate(turn)
+  const resized = await img.resize(opts.size, opts.size, { fit: 'inside', withoutEnlargement: true }).toColorspace('srgb').raw().toBuffer({ resolveWithObject: true })
+  const { width, height, channels } = resized.info
+  let out = sharp(resized.data, { raw: { width, height, channels } })
   if (opts.watermark?.text.trim()) out = out.composite([{ input: watermarkSvg(resized.info.width, resized.info.height, opts.watermark), top: 0, left: 0 }])
   return out.jpeg({ quality: 88, mozjpeg: true }).toBuffer()
 }

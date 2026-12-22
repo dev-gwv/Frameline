@@ -42,7 +42,7 @@ export async function watermarkFor(env: Env, e: EventRow, size: '2048' | '3072')
  *   - Watermarked or turned by the studio: rendered now by the processor, so it is always current.
  *   - No processor: null.
  */
-export async function downloadFile(env: Env, p: PhotoRow, size: '2048' | '3072', watermark: WatermarkSpec | null): Promise<ReadableStream<Uint8Array> | null> {
+export async function downloadFile(env: Env, p: PhotoRow, size: '2048' | '3072', watermark: WatermarkSpec | null, opts: { wait?: boolean } = {}): Promise<ReadableStream<Uint8Array> | null> {
   if (!p.r2Key || !env.PROCESSOR_URL) return null
   if (!watermark && !p.rotation) {
     const stored = await env.MEDIA.get(p.r2Key.replace(/\/[^/]+$/, `/renditions/${size}.jpg`))
@@ -50,10 +50,23 @@ export async function downloadFile(env: Env, p: PhotoRow, size: '2048' | '3072',
   }
   // An original in Drive isn't in R2 for the processor: it renders from the web copy (2048 px at most).
   const source = p.storage === 'drive' ? webCopyKey(p.r2Key) : p.r2Key
-  const res = await fetch(`${env.PROCESSOR_URL.replace(/\/$/, '')}/render`, {
-    method: 'POST',
+  // Busy (an upload is being processed) is over in seconds: a ZIP waits for it rather than leave the photo out.
+  for (const pause of opts.wait ? [2, 5, 10, 20, 0] : [0]) {
+    const res = await renderNow(env, p, source, size, watermark)
+    if (res?.ok && res.body) return res.body
+    await res?.body?.cancel().catch(() => undefined)
+    if (!pause || (res && res.status !== 503)) return null
+    await new Promise((r) => setTimeout(r, pause * 1000))
+  }
+  return null
+}
+
+const RENDER_TIMEOUT_MS = 60_000
+
+async function renderNow(env: Env, p: PhotoRow, source: string, size: '2048' | '3072', watermark: WatermarkSpec | null): Promise<Response | null> {
+  return fetch(`${env.PROCESSOR_URL!.replace(/\/$/, '')}/render`, {
+    method: 'POST', signal: AbortSignal.timeout(RENDER_TIMEOUT_MS),
     headers: { 'Content-Type': 'application/json', ...(env.PROCESSOR_TOKEN ? { Authorization: `Bearer ${env.PROCESSOR_TOKEN}` } : {}) },
     body: JSON.stringify({ bucket: env.R2_BUCKET_NAME, key: source, size: Number(size), rotation: p.rotation || undefined, watermark: watermark ?? undefined }),
   }).catch(() => null)
-  return res?.ok && res.body ? res.body : null
 }

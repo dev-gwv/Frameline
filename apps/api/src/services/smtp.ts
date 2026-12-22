@@ -30,6 +30,8 @@ export class SmtpError extends Error {
 
 /** Sends one message. Throws SmtpError with the step and the server's reply when anything is refused. */
 export async function sendSmtp(cfg: SmtpConfig, msg: MailMessage, open: SmtpConnect = realConnect): Promise<void> {
+  // Before anything is opened: a line break or bracket in an address would be read as further SMTP commands.
+  const [mailFrom, rcptTo] = [plainAddress(cfg.from), plainAddress(msg.to)]
   const socket = open(cfg.host, cfg.port)
   const writer = socket.writable.getWriter()
   const reader = socket.readable.getReader()
@@ -48,8 +50,12 @@ export async function sendSmtp(cfg: SmtpConfig, msg: MailMessage, open: SmtpConn
         if (/^\d{3}(?: |$)/.test(line)) return { code: Number(line.slice(0, 3)), text: lines.join('\n') }
         continue
       }
-      if (Date.now() > deadline) throw new SmtpError('timeout', lines.join('\n'))
-      const { value, done } = await reader.read()
+      // Raced against the clock: a server that goes silent must not hold the request (or the queue) for ever.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const { value, done } = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, no) => { timer = setTimeout(() => no(new SmtpError('timeout', lines.join('\n'))), Math.max(0, deadline - Date.now())) }),
+      ]).finally(() => clearTimeout(timer ?? null))
       if (done) throw new SmtpError('connection', lines.join('\n') || 'closed by server')
       buffer += dec.decode(value, { stream: true })
     }
@@ -66,8 +72,8 @@ export async function sendSmtp(cfg: SmtpConfig, msg: MailMessage, open: SmtpConn
     await step('auth', 'AUTH LOGIN', 334)
     await step('user', b64(cfg.user), 334)
     await step('password', b64(cfg.pass), 235)
-    await step('mail-from', `MAIL FROM:<${address(cfg.from)}>`, 250)
-    await step('rcpt-to', `RCPT TO:<${address(msg.to)}>`, 250)
+    await step('mail-from', `MAIL FROM:<${mailFrom}>`, 250)
+    await step('rcpt-to', `RCPT TO:<${rcptTo}>`, 250)
     await step('data', 'DATA', 354)
     await step('message', `${dotStuff(buildMessage(cfg.from, msg))}\r\n.`, 250)
     await writer.write(enc.encode('QUIT\r\n')).catch(() => undefined)
@@ -78,6 +84,13 @@ export async function sendSmtp(cfg: SmtpConfig, msg: MailMessage, open: SmtpConn
 
 /** The bare address from "Name <a@b>" or "a@b". */
 export const address = (s: string) => (/<([^>]+)>/.exec(s)?.[1] ?? s).trim()
+
+/** The bare address, refused when it holds anything that could end the SMTP line or the header it goes into. */
+function plainAddress(s: string): string {
+  const a = address(s)
+  if (!/^[^\s<>"',;:\\]+@[^\s<>"',;:\\]+$/.test(a)) throw new SmtpError('address', 'not a plain email address')
+  return a
+}
 
 const b64 = (s: string) => {
   const bytes = enc.encode(s)

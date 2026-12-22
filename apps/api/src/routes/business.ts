@@ -25,7 +25,8 @@ import { AppError } from '../lib/errors'
 import { emit } from '../services/realtime'
 import { background } from '../lib/http'
 import { answerTicket } from '../services/support-ai'
-import { sendReceipt } from '../services/orders'
+import { receiptToken, sendReceipt } from '../services/orders'
+import type { Membership } from '../services/access'
 
 export const businessRoutes = createRouter()
 
@@ -258,6 +259,8 @@ businessRoutes.openapi(createRoute({
 })
 
 // ── Support tickets ────────────────────────────────────────────────────────
+/** Uploaders (often freelancers) see and answer only the questions they asked themselves. */
+const ownTickets = (m: Membership) => (m.role === 'uploader' ? eq(schema.tickets.createdBy, m.userId) : undefined)
 async function withMessages(db: ReturnType<typeof getDb>, rows: (typeof schema.tickets.$inferSelect)[]) {
   const ids = rows.map((r) => r.id)
   const msgs = ids.length ? await db.select().from(schema.ticketMessages).where(inArray(schema.ticketMessages.ticketId, ids.slice(0, 90))).orderBy(asc(schema.ticketMessages.at)) : []
@@ -274,7 +277,7 @@ businessRoutes.openapi(createRoute({
   const db = getDb(c.env.DB)
   const { limit, cursor } = c.req.valid('query')
   const t = schema.tickets
-  const rows = await db.select().from(t).where(and(eq(t.studioId, m.studioId), afterCursor(t.updatedAt, t.id, 'desc', cursor)))
+  const rows = await db.select().from(t).where(and(eq(t.studioId, m.studioId), ownTickets(m), afterCursor(t.updatedAt, t.id, 'desc', cursor)))
     .orderBy(desc(t.updatedAt), desc(t.id)).limit(limit + 1)
   const page = toPage(rows, limit, (r) => [r.updatedAt, r.id], (r) => r)
   return c.json({ items: await withMessages(db, page.items), nextCursor: page.nextCursor }, 200)
@@ -313,7 +316,7 @@ businessRoutes.openapi(createRoute({
   const db = getDb(c.env.DB)
   const id = c.req.valid('param').id
   const t = schema.tickets
-  const [ticket] = await db.select().from(t).where(and(eq(t.id, id), eq(t.studioId, m.studioId))).limit(1)
+  const [ticket] = await db.select().from(t).where(and(eq(t.id, id), eq(t.studioId, m.studioId), ownTickets(m))).limit(1)
   if (!ticket) throw new NotFound('Ticket', id)
   const now = nowIso()
   const text = c.req.valid('json').body
@@ -339,7 +342,7 @@ businessRoutes.openapi(createRoute({
   const db = getDb(c.env.DB)
   const id = c.req.valid('param').id
   const t = schema.tickets
-  const [ticket] = await db.select().from(t).where(and(eq(t.id, id), eq(t.studioId, m.studioId))).limit(1)
+  const [ticket] = await db.select().from(t).where(and(eq(t.id, id), eq(t.studioId, m.studioId), ownTickets(m))).limit(1)
   if (!ticket) throw new NotFound('Ticket', id)
   const now = nowIso()
   await db.update(t).set({ status: 'closed', resolvedAt: now, updatedAt: now }).where(eq(t.id, id)).run()
@@ -741,7 +744,7 @@ businessRoutes.openapi(createRoute({
   }
   if (!o.buyerEmail) throw new AppError(422, 'no_buyer_email', 'No email on this order', `Order #${o.number} has no buyer email to send the link to.`)
   const [ev] = await db.select({ shortId: schema.events.shortId }).from(schema.events).where(eq(schema.events.id, o.eventId)).limit(1)
-  const link = `${c.env.GALLERY_URL.replace(/\/$/, '')}/${(ev?.shortId ?? '').toLowerCase()}/orders?order=${o.id}`
+  const link = `${c.env.GALLERY_URL.replace(/\/$/, '')}/${(ev?.shortId ?? '').toLowerCase()}/orders?receipt=${encodeURIComponent(await receiptToken(c.env.JWT_SECRET, o.id))}`
   await getMailer(c.env).send({
     to: o.buyerEmail,
     subject: `Your photos from ${o.eventName}`,
@@ -799,7 +802,7 @@ businessRoutes.openapi(createRoute({
       FROM event_daily_stats WHERE studio_id = ${m.studioId} AND day >= ${ymd(from)} AND day < ${ymd(to)}`)
     const [ph] = await db.all<{ n: number }>(sql`
       SELECT count(*) AS n FROM photos p JOIN albums a ON a.id = p.album_id JOIN events e ON e.id = p.event_id
-      WHERE p.studio_id = ${m.studioId} AND p.deleted_at IS NULL AND a.kind = 'album' AND a.deleted_at IS NULL AND e.deleted_at IS NULL
+      WHERE p.studio_id = ${m.studioId} AND p.deleted_at IS NULL AND p.copied_from IS NULL AND a.kind = 'album' AND a.deleted_at IS NULL AND e.deleted_at IS NULL
         AND p.created_at >= ${from.toISOString()} AND p.created_at < ${to.toISOString()}`)
     const [o] = await db.all<{ n: number; paise: number }>(sql`
       SELECT count(*) AS n, coalesce(sum(paid_paise), 0) AS paise FROM orders

@@ -121,7 +121,7 @@ describe('sealed tokens and small rules', () => {
     expect(notImportable({ mimeType: 'image/x-canon-cr3', size: 10 })).toMatch(/RAW/)
     expect(notImportable({ mimeType: 'video/mp4', size: 10 })).toMatch(/Videos/)
     expect(notImportable({ mimeType: 'image/jpeg', size: 300 * 1024 * 1024 })).toMatch(/200 MB/)
-    expect(exifTime('2026:10:20 18:30:05')).toBe(new Date('2026-10-20T18:30:05').toISOString())
+    expect(exifTime('2026:10:20 18:30:05')).toBe('2026-10-20T13:00:05.000Z')
     expect(exifTime('nonsense')).toBeUndefined()
   })
 })
@@ -144,28 +144,46 @@ describe('connecting Google Drive', () => {
     expect(url.searchParams.get('scope')).not.toMatch(/drive\.readonly|auth\/drive(\s|$)/)
   })
 
-  it('stores the connection with the refresh token sealed, then goes back to Settings', async () => {
+  /** Google sends the browser back with a code; Settings → Google Drive finishes with it, signed in. */
+  async function comeBack(state: string, role: 'owner' | 'editor' = 'owner') {
+    const back = await SELF.fetch(`${BASE}/v1/drive/callback?code=c&state=${state}`, { redirect: 'manual', headers: { 'cf-connecting-ip': freshIp() } })
+    expect(back.status).toBe(302)
+    const to = new URL(back.headers.get('location')!)
+    expect(to.pathname).toBe('/settings/drive')
+    return call('/v1/drive/finish', { token: await tokenFor(role), body: { code: to.searchParams.get('drive_code'), state: to.searchParams.get('drive_state') } })
+  }
+
+  it('never connects from Google’s redirect alone, nor for anyone but the owner who started it', async () => {
     const r = await call('/v1/drive/connect', { method: 'POST', token: await tokenFor('owner') })
     const state = new URL(r.json.authorizationUrl).searchParams.get('state')!
     fakeGoogle()
-    const back = await SELF.fetch(`${BASE}/v1/drive/callback?code=c&state=${state}`, { redirect: 'manual', headers: { 'cf-connecting-ip': freshIp() } })
-    expect(back.status).toBe(302)
-    expect(back.headers.get('location')).toMatch(/\/settings\/drive\?drive=connected$/)
+    expectProblem(await comeBack(state, 'editor'), 403)
+    expect(await db().select().from(schema.driveConnections).where(eq(schema.driveConnections.studioId, STUDIO))).toHaveLength(0)
+    // Started by somebody else (their studio, their link): the owner here can't be made to finish it.
+    await env.KV.put('drive:oauth:someone-elses-state', JSON.stringify({ verifier: 'v', studioId: 'st_other', userId: 'u_other' }))
+    expectProblem(await comeBack('someone-elses-state'), 409, 'drive_other_account')
+  })
+
+  it('stores the connection with the refresh token sealed, once', async () => {
+    const r = await call('/v1/drive/connect', { method: 'POST', token: await tokenFor('owner') })
+    const state = new URL(r.json.authorizationUrl).searchParams.get('state')!
+    fakeGoogle()
+    const back = await comeBack(state)
+    expect(back.status).toBe(200)
+    expect(back.json).toMatchObject({ connected: true, email: 'aarav@northlight.in' })
     const [row] = await db().select().from(schema.driveConnections).where(eq(schema.driveConnections.studioId, STUDIO))
     expect(row).toMatchObject({ email: 'aarav@northlight.in', status: 'ok' })
     expect(row!.refreshTokenEnc).not.toContain('rt-new')
     expect(await unseal(KEY, row!.refreshTokenEnc)).toBe('rt-new')
     // The state is single-use.
-    const again = await SELF.fetch(`${BASE}/v1/drive/callback?code=c&state=${state}`, { redirect: 'manual', headers: { 'cf-connecting-ip': freshIp() } })
-    expect(again.headers.get('location')).toMatch(/drive_error=expired/)
+    expectProblem(await comeBack(state), 409, 'drive_expired')
   })
 
   it('connects nothing when Drive was unticked on Google’s page', async () => {
     const r = await call('/v1/drive/connect', { method: 'POST', token: await tokenFor('owner') })
     const state = new URL(r.json.authorizationUrl).searchParams.get('state')!
     fakeGoogle({ grantScope: 'openid email' })
-    const back = await SELF.fetch(`${BASE}/v1/drive/callback?code=c&state=${state}`, { redirect: 'manual', headers: { 'cf-connecting-ip': freshIp() } })
-    expect(back.headers.get('location')).toMatch(/drive_error=scope/)
+    expectProblem(await comeBack(state), 409, 'drive_scope')
     expect(await db().select().from(schema.driveConnections).where(eq(schema.driveConnections.studioId, STUDIO))).toHaveLength(0)
   })
 
@@ -230,7 +248,7 @@ describe('importing from Google Drive', () => {
     expect(photos.map((p) => p.filename).sort()).toEqual(['REC_0001.JPG', 'REC_0002.JPG'])
     const first = photos.find((p) => p.filename === 'REC_0001.JPG')!
     expect(first).toMatchObject({ driveFileId: 'fileaRecep0001', storage: 'r2', webCopy: true, status: 'ready' })
-    expect(first.capturedAt).toBe(new Date('2026-10-20T18:30:05').toISOString())
+    expect(first.capturedAt).toBe('2026-10-20T13:00:05.000Z')
     expect(new Uint8Array(await (await env.MEDIA.get(first.r2Key!))!.arrayBuffer())).toEqual(JPEG)
     expect(await env.MEDIA.head(first.r2Key!.replace(/\/[^/]+$/, '/renditions/2048.jpg'))).not.toBeNull()
     expect(photos.find((p) => p.filename === 'REC_0002.JPG')!.webCopy).toBe(false) // no thumbnail from Drive

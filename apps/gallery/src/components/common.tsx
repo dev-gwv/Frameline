@@ -183,7 +183,8 @@ export function LoadError({ error, onRetry, title = 'Photos didn’t load' }: { 
 
 /* ---------------------------------------------------------------- Event code form */
 
-export const cleanCode = (raw: string) => raw.trim().replace(/^.*frameline\.in\//i, '').replace(/[^0-9a-z]/gi, '').toUpperCase()
+/** The code itself, or the one in a pasted gallery link (any address: `https://…/6402f9f/a/all`). */
+export const cleanCode = (raw: string) => (raw.trim().match(/^(?:https?:\/\/)?[^/\s]+\.[^/\s]+\/([0-9a-z]+)/i)?.[1] ?? raw).replace(/[^0-9a-z]/gi, '').toUpperCase()
 
 /** "Enter the event code" field + Open button. Checks the code with getPublicEvent before navigating. */
 export function CodeForm({ primary = true, initial = '', autoFocus }: { primary?: boolean; initial?: string; autoFocus?: boolean }) {
@@ -210,7 +211,7 @@ export function CodeForm({ primary = true, initial = '', autoFocus }: { primary?
   return (
     <form onSubmit={open} className="flex w-full flex-col gap-2 text-left" noValidate>
       <label htmlFor="event-code" className="text-[12.5px] font-bold text-ink-2">Event code</label>
-      <Input id="event-code" value={code} autoCapitalize="characters" autoComplete="off" spellCheck={false} placeholder="6402F9F" maxLength={40} autoFocus={autoFocus}
+      <Input id="event-code" value={code} autoCapitalize="characters" autoComplete="off" spellCheck={false} placeholder="6402F9F" maxLength={300} autoFocus={autoFocus}
         onChange={(e) => { setCode(e.target.value); setError(null) }} aria-invalid={!!error} aria-describedby={error ? 'event-code-err' : undefined}
         className="h-12 text-[18px] font-bold uppercase tracking-[0.12em] placeholder:font-semibold" />
       {error && <p id="event-code-err" role="alert" className="text-[12.5px] font-semibold text-bad">{error}</p>}

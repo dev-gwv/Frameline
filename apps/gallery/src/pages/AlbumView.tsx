@@ -55,7 +55,9 @@ export function AlbumView() {
               {loading ? <GridSkeleton n={24} /> : photos.length ? (
                 <>
                   <PhotoGrid shortId={event.shortId} logoUrl={event.studio.logoUrl} photos={photos} hrefFor={(p) => `${base}/p/${p.id}?from=${albumId}`} favourites={session.favourites} />
-                  {!isHighlights && <Sentinel onVisible={() => { if (pages.hasNextPage && !pages.isFetchingNextPage) void pages.fetchNextPage() }} disabled={!pages.hasNextPage || pages.isFetchingNextPage} watch={photos.length} />}
+                  {!isHighlights && <Sentinel onVisible={() => { if (pages.hasNextPage && !pages.isFetchingNextPage) void pages.fetchNextPage() }} disabled={!pages.hasNextPage || pages.isFetchingNextPage || pages.isFetchNextPageError} watch={photos.length} />}
+                  {/* Failed: ask, rather than keep asking the server by itself for as long as the page is open. */}
+                  {!isHighlights && pages.isFetchNextPageError && !pages.isFetchingNextPage && <LoadError title="More photos didn’t load" error={pages.error} onRetry={() => void pages.fetchNextPage()} />}
                   {pages.isFetchingNextPage && <div className="mt-1"><GridSkeleton n={6} /></div>}
                   {!isHighlights && !pages.hasNextPage && photos.length > 24 && <p className="mt-6 text-center text-[12.5px] text-ink-3">That’s all {fmt.count(photos.length)} photos.</p>}
                 </>
@@ -71,7 +73,7 @@ export function AlbumView() {
         )}
       </Container>
 
-      <DownloadSheet open={dlOpen} onOpenChange={setDlOpen} all photos={downloadList} zip={album ? { albumId: album.id } : undefined} loading={!isHighlights && full.isLoading} event={event} studio={studio} session={session}
+      <DownloadSheet open={dlOpen} onOpenChange={setDlOpen} all photos={downloadList} zip={album ? { albumId: album.id } : isAll ? {} : undefined} loading={!isHighlights && full.isLoading} event={event} studio={studio} session={session}
         title={`Download ${isAll ? 'all photos' : title}`} />
     </EventShell>
   )

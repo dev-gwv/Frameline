@@ -4,6 +4,7 @@ import { type Studio } from '@frameline/shared'
 import { Button, Card, cn, Field, Input, Skeleton, Textarea, Tip, useToast } from '@frameline/ui'
 import { useApi } from '../../lib/api'
 import { useAction, useStudio } from '../../lib/queries'
+import { useQueryClient } from '@tanstack/react-query'
 import { QueryError } from '../system'
 import { EMAIL_RE } from '../wallet/lib'
 import { assetAccept, useAssetUpload } from '../wallet/assets'
@@ -19,10 +20,12 @@ const pick = (s: Studio): Form => ({
   name: s.name, handle: s.handle, about: s.about ?? '', phone: s.phone, whatsapp: s.whatsapp ?? '', email: s.email, website: s.website ?? '', instagram: s.instagram ?? '',
   city: s.city, brandColor: s.brandColor, logoUrl: s.logoUrl ?? '', coverUrl: s.coverUrl ?? '',
 })
+/** "mystudio.in" is what people type; a link needs the https:// in front. */
+const site = (v: string) => (v && !/^https?:\/\//i.test(v) ? `https://${v}` : v)
 /** Form → Studio patch. Empty strings clear optional fields (undefined would be dropped from the JSON body). */
 function toPatch(f: Form): Partial<Studio> {
   return {
-    name: f.name.trim(), handle: f.handle, about: f.about, phone: f.phone.trim(), whatsapp: f.whatsapp.trim(), email: f.email.trim(), website: f.website, instagram: f.instagram,
+    name: f.name.trim(), handle: f.handle, about: f.about, phone: f.phone.trim(), whatsapp: f.whatsapp.trim(), email: f.email.trim(), website: site(f.website), instagram: f.instagram,
     city: f.city.trim(), brandColor: f.brandColor, logoUrl: f.logoUrl, coverUrl: f.coverUrl,
   }
 }
@@ -37,6 +40,7 @@ export function ProfileTab() {
 function ProfileForm({ studio }: { studio: Studio }) {
   const api = useApi()
   const toast = useToast()
+  const qc = useQueryClient()
   const [form, setForm] = useState<Form>(() => pick(studio))
   const [tried, setTried] = useState(false)
   const logoRef = useRef<HTMLInputElement>(null)
@@ -61,7 +65,7 @@ function ProfileForm({ studio }: { studio: Studio }) {
     // Phone and city are optional: a studio changing its logo shouldn't be stopped by them.
     if (form.phone.trim() && !/^\+?[\d\s-]{10,15}$/.test(form.phone.trim())) e.phone = 'Enter a mobile number like +91 98200 41177, or leave it empty'
     if (!EMAIL_RE.test(form.email)) e.email = 'Enter a valid email'
-    if (form.website && !URL_RE.test(form.website)) e.website = 'Website must start with https://'
+    if (form.website && !URL_RE.test(site(form.website))) e.website = 'Enter an address like https://mystudio.in'
     if (form.whatsapp && !/^\+?[\d\s-]{10,15}$/.test(form.whatsapp)) e.whatsapp = 'Enter a WhatsApp number like +91 98200 41177, or leave it empty'
     if (form.instagram && !/^@?[A-Za-z0-9._]{1,30}$/.test(form.instagram)) e.instagram = 'Use your handle, like @northlight.studio'
     if (!/^#[0-9a-fA-F]{6}$/.test(form.brandColor)) e.brandColor = 'Use a hex colour like #8C2F39'
@@ -69,7 +73,15 @@ function ProfileForm({ studio }: { studio: Studio }) {
   }, [form])
   const show = (k: string) => (tried || k === 'website' ? errors[k] : undefined)
 
-  const save = useAction(() => api.updateStudio(toPatch(form)), { success: 'Profile saved', onSuccess: () => setTried(false) })
+  // Only what was changed here goes: sending the whole form put back anything someone else had just saved.
+  const save = useAction(() => {
+    const was = pick(studio)
+    const all = toPatch(form)
+    return api.updateStudio(Object.fromEntries(Object.entries(all).filter(([k]) => form[k as keyof Form] !== was[k as keyof Form])))
+  }, {
+    success: 'Profile saved',
+    onSuccess: (saved) => { setTried(false); base.current = pick(saved); setForm(pick(saved)); qc.setQueryData(['studio'], saved) },
+  })
 
   const submit = () => {
     setTried(true)

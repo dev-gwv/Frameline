@@ -69,6 +69,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
  */
 export function DownloadSheet({ open, onOpenChange, photos, event, studio, session, all, title, onBuy, loading, zip }: {
   open: boolean; onOpenChange: (v: boolean) => void; photos: Photo[]; event: PublicEvent; studio: PublicStudio; session: EventSession
+  /** `zip: {}` = the whole gallery. */
   all?: boolean; title?: string; onBuy?: () => void; loading?: boolean; zip?: { albumId?: string; personId?: string }
 }) {
   const api = useApi()
@@ -85,6 +86,7 @@ export function DownloadSheet({ open, onOpenChange, photos, event, studio, sessi
   const [pinShake, setPinShake] = useState(0)
   const [pinError, setPinError] = useState<string | null>(null)
   const [done, setDone] = useState(0)
+  const [failed, setFailed] = useState(0)
   const [email, setEmail] = useState(knownEmail)
   const [pinBusy, setPinBusy] = useState(false)
   const [zipBusy, setZipBusy] = useState(false)
@@ -142,11 +144,12 @@ export function DownloadSheet({ open, onOpenChange, photos, event, studio, sessi
   async function saveHere() {
     setUnlockError(null)
     if (!(await unlock())) return
-    setStage('running'); setDone(0)
+    setStage('running'); setDone(0); setFailed(0)
     abort.current = new AbortController()
     try {
       const resolved = await resolve()
-      await downloadPhotos(photos, event, resolved, setDone, abort.current.signal)
+      const bad = await downloadPhotos(photos, event, resolved, setDone, abort.current.signal)
+      setFailed(bad)
       if (!abort.current.signal.aborted) setStage('done')
     } catch (e) {
       error('Download stopped', e instanceof Error ? e.message : 'Try again.')
@@ -161,8 +164,12 @@ export function DownloadSheet({ open, onOpenChange, photos, event, studio, sessi
     try {
       if (!(await unlock())) return
       // Whole album / person only when every photo may be downloaded; otherwise the exact photo ids ("own" policy).
-      const target = event.settings.downloads === 'all' && (zip?.albumId || zip?.personId) ? zip : { photoIds: photos.map((p) => p.id) }
-      await api.requestPublicZip(event.shortId, email.trim(), target)
+      // A list of ids holds at most 500, so a bigger selection goes as several ZIPs.
+      const ids = photos.map((p) => p.id)
+      const personId = zip?.personId ?? session.match?.personId
+      const targets = event.settings.downloads === 'all' && zip && !zip.personId ? [zip]
+        : Array.from({ length: Math.ceil(ids.length / 500) }, (_, i) => ({ photoIds: ids.slice(i * 500, i * 500 + 500), ...(personId ? { personId } : {}) }))
+      for (const target of targets) await api.requestPublicZip(event.shortId, email.trim(), target)
       guest.setProfile({ email: email.trim() })
       setStage('emailed')
     } catch (err) {
@@ -179,7 +186,7 @@ export function DownloadSheet({ open, onOpenChange, photos, event, studio, sessi
   const footer = stage === 'choose' && !loading ? (
     big && method === 'zip'
       ? <PrimaryButton icon={<Mail size={16} />} loading={zipBusy} onClick={() => void emailZip()}>{EMAIL.test(email.trim()) ? `Send to ${email.trim()}` : 'Email me the ZIP'}</PrimaryButton>
-      : <PrimaryButton icon={<Download size={16} />} onClick={() => void saveHere()}>Save {fmt.count(n)} {word}</PrimaryButton>
+      : <PrimaryButton icon={<Download size={16} />} disabled={!n} onClick={() => void saveHere()}>Save {fmt.count(n)} {word}</PrimaryButton>
   ) : stage === 'running' ? (
     <WideButton onClick={() => { abort.current?.abort(); setStage('done') }}>Stop</WideButton>
   ) : stage === 'done' || stage === 'emailed' ? (
@@ -244,8 +251,8 @@ export function DownloadSheet({ open, onOpenChange, photos, event, studio, sessi
         </div>
       )}
       {stage === 'done' && (
-        <StateBlock className="py-4" icon={<CheckCircle2 size={26} />} tone="ok" title={done === n ? `${fmt.count(n)} ${word} saved` : `Stopped after ${done}`}
-          body="Check your Downloads folder or Photos app." />
+        <StateBlock className="py-4" icon={<CheckCircle2 size={26} />} tone="ok" title={done === n ? `${fmt.count(n)} ${word} saved` : failed ? `${fmt.count(failed)} didn’t save` : `Stopped after ${done}`}
+          body={failed ? `${fmt.count(done)} saved. Check your connection, then open those photos and save them one at a time.` : 'Check your Downloads folder or Photos app.'} />
       )}
       {stage === 'emailed' && (
         <StateBlock className="py-4" icon={<Mail size={24} />} tone="gold" title={`Sent to ${email.trim()}`}

@@ -17,8 +17,8 @@ export const needsPin = (e: PublicEvent, s: EventSession) => e.settings.access =
 export function needsRegistration(e: PublicEvent, s: EventSession) {
   if (!(e.settings.requireRegistration || e.settings.access === 'registered') || s.vip?.skipLogin) return false
   if (!s.registration) return true
-  // 'registered' galleries need a live session with a guest id (tokens last 12 hours).
-  return e.settings.access === 'registered' && !(authValid(s) && s.auth?.guestId)
+  // 'registered' galleries need a session with a guest id; one that has run out still says who the guest is.
+  return e.settings.access === 'registered' && !s.auth?.guestId
 }
 
 export const needsAppChoice = (e: PublicEvent, s: EventSession) => FEATURES.phoneApp && !e.settings.skipAppLanding && !s.webChosen && !s.vip?.skipLogin
@@ -53,7 +53,8 @@ export function canDownloadAll(e: PublicEvent, s: EventSession): Verdict & { nee
     return { ok: false, reason: 'The photographer has turned off downloads for this event.', buy: e.settings.storeEnabled }
   }
   if (s.downloadsLeft === 0) return { ok: false, reason: `Download all has been used ${MAX_DOWNLOAD_ALL} times. Download single photos, or ask the studio to send you a ZIP.` }
-  return { ok: true, needsPin: s.pin !== 'embedded', left: s.downloadsLeft }
+  // A gallery anyone may open has no PIN to ask for: its guests were never given one.
+  return { ok: true, needsPin: e.settings.access === 'link-pin' && s.pin !== 'embedded', left: s.downloadsLeft }
 }
 
 /** Returns white or near-black, whichever reads better on the given hex colour. */

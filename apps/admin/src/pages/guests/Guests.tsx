@@ -54,7 +54,7 @@ export default function Guests() {
     const emails = new Set(guestList.map((g) => g.email.toLowerCase()))
     for (const h of event.hosts) {
       if (emails.has(h.email.toLowerCase())) continue
-      list.push({ id: h.id, name: h.name, label: h.role === 'client' ? 'Client' : 'Host', email: h.email, phone: h.phone ?? '', host: true, when: '', detail: 'Host · can see everything and change settings' })
+      list.push({ id: h.id, name: h.name, label: h.role === 'client' ? 'Client' : 'Host', email: h.email, phone: h.phone ?? '', host: true, when: '', detail: 'Host · gets the gallery link and PIN' })
     }
     return list
   }, [guestList, event.hosts])
@@ -142,7 +142,7 @@ export default function Guests() {
       </ListCard>
     ) : q ? <NoMatch query={query} onClear={() => setQuery('')} /> : (
       <Card><EmptyState icon={<UserCheck size={22} />} title="No requests right now"
-        body={event.settings.access === 'registered' ? 'When someone asks to see the photos, you approve them here. You’ll also see them on Home.' : 'Anyone with the link can open this gallery, so nobody needs to ask. Turn on “Only people you approve” in Settings to check each guest.'}
+        body={event.settings.access === 'registered' ? 'When someone asks to see the photos, you approve them here. You’ll also see them on Home.' : 'Anyone with the link can open this gallery, so nobody needs to ask. Turn on “Every guest signs up first” in Settings to know who came.'}
         action={event.settings.access === 'registered' ? undefined : <Button icon={<Settings2 size={14} />} onClick={() => navigate(`/events/${event.id}/settings`)}>Open Settings</Button>} /></Card>
     )
   } else if (filter === 'picks') {

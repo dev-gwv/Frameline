@@ -54,7 +54,7 @@ export function SaveIndicator({ saving }: { saving: boolean }) {
 export function guestSentence(s: EventSettings): string {
   if (s.disabled) return 'nothing right now. The gallery is turned off, so guests see a “paused” message.'
   const parts: string[] = []
-  const open = s.access === 'link' ? 'open the link' : s.access === 'link-pin' ? `open the link with PIN ${s.pin}` : 'open the link once you approve them'
+  const open = s.access === 'link' ? 'open the link' : s.access === 'link-pin' ? `open the link with PIN ${s.pin}` : 'open the link after signing up'
   parts.push(s.requireRegistration ? `${open} after giving their name and phone` : open)
   parts.push(!s.faceSearch ? 'see every photo' : s.facePrivacy ? 'see only photos they’re in' : 'see every photo or find theirs with a selfie')
   const size = s.originalDownloads ? 'full size' : 'web size'

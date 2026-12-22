@@ -1,3 +1,4 @@
+import { csvSafe } from '../guests/data'
 /*
  * Page-local file helpers for the tools pages (copied from pages/wallet/lib.ts, owned by D; lib/ is lead-owned).
  */
@@ -17,8 +18,8 @@ export function downloadFile(filename: string, content: string | Blob, mime = 't
 
 type Cell = string | number | undefined | null
 const csvCell = (v: Cell) => {
-  const s = v === undefined || v === null ? '' : String(v)
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  const s = v === undefined || v === null ? '' : csvSafe(v)
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 export const toCsv = (rows: Cell[][]) => rows.map((r) => r.map(csvCell).join(',')).join('\n')
 export const downloadCsv = (filename: string, rows: Cell[][]) => downloadFile(filename, '﻿' + toCsv(rows), 'text/csv;charset=utf-8')

@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, ImagePlus, Upload } from 'lucide-react'
+import { AlertTriangle, ChevronLeft, ChevronRight, ImagePlus, Upload } from 'lucide-react'
 import { PACKS, fmt, type Album, type ID, type Photo, type PhotoEvent, type UploadFile } from '@frameline/shared'
 import { Button, Field, Meter, Modal, PhotoTile, RadioCardGroup, Select, Toggle, cn, useToast } from '@frameline/ui'
 import { errorMessage, useApi, useServerFeatures } from '../../lib/api'
 import { GoogleDriveIcon } from '../../lib/drive'
 import { useUsage, useWalletBalance, useWatermark } from '../../lib/queries'
 import { useUploads } from '../../layout/UploadDock'
+import { useTalkToUs } from '../plan/talkToUs'
 import { liveUrl, objectUrl, photosLabel } from './lib'
 import { isImage, setPendingFiles, usePendingFiles } from './pending'
 
@@ -20,18 +21,17 @@ interface Dup { file: File; index: number; existing?: Photo; twin?: File }
 type View = 'options' | 'review' | 'full'
 
 /**
- * ?modal=upload[&album=<id>] — "Add 412 photos to Sangeet": Standard or Original, watermark, More options (fast mode,
- * deep duplicate check). Duplicates are skipped (Review shows them side by side), files over 200 MB are left out.
+ * ?modal=upload[&album=<id>] — "Add 412 photos to Sangeet": Standard or Original, watermark. Duplicates (same name and size) are skipped (Review shows them side by side), files over 200 MB are left out.
  * When the batch won't fit the event, the "Not enough space" choice replaces the options.
  */
 export function UploadModal({ open, onOpenChange, event, albums, albumId, onDrive }: Props) {
   const api = useApi()
   const toast = useToast()
   const { start } = useUploads()
-  const files = usePendingFiles()
+  const files = usePendingFiles(event.id)
   const usage = useUsage().data
   const wm = useWatermark().data
-  const { ai } = useServerFeatures()
+  const { ai, payments } = useServerFeatures()
   const regular = useMemo(() => albums.filter((a) => a.kind === 'album').sort((a, b) => a.order - b.order), [albums])
   const preset = regular.find((a) => a.id === albumId) ?? (regular.length === 1 ? regular[0] : undefined)
   const [target, setTarget] = useState<ID>('')
@@ -41,10 +41,7 @@ export function UploadModal({ open, onOpenChange, event, albums, albumId, onDriv
 
   const [quality, setQuality] = useState<'web' | 'original'>('web')
   const [watermark, setWatermark] = useState(true)
-  const [more, setMore] = useState(false)
-  const [fast, setFast] = useState(false)
-  const [deep, setDeep] = useState(false)
-  const [deepState, setDeepState] = useState<'idle' | 'running' | 'done'>('idle')
+
   const [uploadDups, setUploadDups] = useState(false)
   const [view, setView] = useState<View>('options')
   const [busy, setBusy] = useState(false)
@@ -54,8 +51,8 @@ export function UploadModal({ open, onOpenChange, event, albums, albumId, onDriv
   // Filenames already in the event, checked in the browser before anything is sent.
   const existing = useQuery({ queryKey: ['photos', event.id, 'upload-names'], queryFn: () => api.listPhotos(event.id, {}), enabled: open && files.length > 0 })
   const byName = useMemo(() => {
-    const m = new Map<string, Photo>()
-    existing.data?.items.forEach((p) => m.set(p.filename.toLowerCase(), p))
+    const m = new Map<string, Photo[]>()
+    existing.data?.items.forEach((p) => { const k = p.filename.toLowerCase(); m.set(k, [...(m.get(k) ?? []), p]) })
     return m
   }, [existing.data])
   const { dups, tooLarge } = useMemo(() => {
@@ -66,26 +63,20 @@ export function UploadModal({ open, onOpenChange, event, albums, albumId, onDriv
       if (f.size > MAX_BYTES) { tooLarge.push(f); return }
       const key = `${f.name.toLowerCase()}|${f.size}`
       const twin = seen.get(key)
-      const ex = byName.get(f.name.toLowerCase())
+      // The name alone isn't enough: two cameras both start at DSC_0001, and the second one's photos were left out.
+      const ex = byName.get(f.name.toLowerCase())?.find((p) => !p.exif.sizeBytes || p.exif.sizeBytes === f.size)
       if (twin || ex) dups.push({ file: f, index, existing: ex, twin })
       else seen.set(key, f)
     })
     return { dups, tooLarge }
   }, [files, byName])
-  useEffect(() => {
-    if (!deep || !files.length) { setDeepState('idle'); return }
-    setDeepState('running')
-    const t = setTimeout(() => setDeepState('done'), 1400)
-    return () => clearTimeout(t)
-  }, [deep, files])
-
   const skipped = uploadDups ? 0 : dups.length
   const willUpload = Math.max(0, files.length - skipped - tooLarge.length)
   const weight = quality === 'original' ? 2 : 1
+  const planLeft = usage ? Math.max(0, usage.photosLimit - usage.photosUsed) : Infinity
   const eventLeft = Math.max(0, event.photoLimit - event.photoCount)
   const after = event.photoCount + willUpload * weight
-  const fits = after <= event.photoLimit
-  const planLeft = usage ? Math.max(0, usage.photosLimit - usage.photosUsed) : Infinity
+  const fits = after <= event.photoLimit && willUpload * weight <= planLeft
 
   // Show "Not enough space" in place of the options when the batch clearly won't fit.
   useEffect(() => { if (open && files.length && !existing.isLoading && !fits && view === 'options' && quality === 'web') setView('full') }, [open, files.length, existing.isLoading]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -95,9 +86,9 @@ export function UploadModal({ open, onOpenChange, event, albums, albumId, onDriv
 
   const addFiles = (list: FileList | null) => {
     const imgs = Array.from(list ?? []).filter(isImage)
-    if (imgs.length) setPendingFiles([...files, ...imgs])
+    if (imgs.length) setPendingFiles(event.id, [...files, ...imgs])
   }
-  const close = () => { onOpenChange(false); setPendingFiles([]) }
+  const close = () => { onOpenChange(false); setPendingFiles(event.id, []) }
 
   const send = async (limit?: number) => {
     let album = targetAlbum
@@ -107,9 +98,9 @@ export function UploadModal({ open, onOpenChange, event, albums, albumId, onDriv
     let list = files.filter((f, i) => !dupSet.has(i) && f.size <= MAX_BYTES)
     if (limit !== undefined) list = list.slice(0, limit)
     const toSend: UploadFile[] = list.map((f) => ({ filename: f.name, size: f.size, url: objectUrl(f) }))
-    start({ eventId: event.id, albumId: album.id, albumName: album.name, files: toSend, quality, watermark, fast })
+    start({ eventId: event.id, albumId: album.id, albumName: album.name, files: toSend, quality, watermark })
     onOpenChange(false)
-    setPendingFiles([])
+    setPendingFiles(event.id, [])
   }
   const submit = async () => {
     if (!fits) { setView('full'); return }
@@ -119,7 +110,7 @@ export function UploadModal({ open, onOpenChange, event, albums, albumId, onDriv
 
   if (view === 'full' && files.length) {
     return <NotEnoughSpace open={open} onOpenChange={(v) => { if (!v) close() }} event={event} need={willUpload * weight} weight={weight} count={willUpload}
-      eventLeft={eventLeft} planLeft={planLeft} onBack={() => setView('options')} onUpload={send} />
+      eventLeft={eventLeft} planLeft={planLeft} payments={payments} onBack={() => setView('options')} onUpload={send} />
   }
 
   return (
@@ -204,29 +195,6 @@ export function UploadModal({ open, onOpenChange, event, albums, albumId, onDriv
           )}
 
           <div>
-            <button type="button" aria-expanded={more} onClick={() => setMore((v) => !v)} className="inline-flex min-h-[32px] items-center gap-1 text-[13px] font-bold text-accent-text">
-              More options: fast mode, deep duplicate check <ChevronDown size={13} className={cn('transition-transform', more && 'rotate-180')} />
-            </button>
-            {more && (
-              <div className="mt-1.5 flex flex-col divide-y divide-line rounded-[10px] border border-line">
-                <label className="flex items-center gap-3 px-3 py-2.5">
-                  <span className="min-w-0 flex-1"><b className="block text-[13.5px]">Fast mode</b><span className="text-[12.5px] text-ink-2">Smaller batches for weak connections. Retries on its own.</span></span>
-                  <Toggle label="Fast mode" checked={fast} onCheckedChange={setFast} />
-                </label>
-                <label className="flex items-center gap-3 px-3 py-2.5">
-                  <span className="min-w-0 flex-1">
-                    <b className="block text-[13.5px]">Deep duplicate check</b>
-                    <span className="text-[12.5px] text-ink-2">
-                      {deepState === 'running' ? 'Comparing what’s in each photo…' : deepState === 'done' ? `Done: no edited copies beyond the ${fmt.count(dups.length)} found by name.` : 'Also finds edited or renamed copies. Takes a little longer.'}
-                    </span>
-                  </span>
-                  <Toggle label="Deep duplicate check" checked={deep} onCheckedChange={setDeep} />
-                </label>
-              </div>
-            )}
-          </div>
-
-          <div>
             <div className="mb-1.5 flex flex-wrap justify-between gap-x-3 text-[12.5px]">
               <span className="text-ink-2">After this upload</span>
               <span className={cn('tnum', fits ? 'text-ink' : 'font-bold text-bad')}>{fmt.count(after)} of {fmt.count(event.photoLimit)} photos in this event</span>
@@ -276,9 +244,9 @@ function DupReview({ dups, uploadDups, onUploadDups }: { dups: Dup[]; uploadDups
 }
 
 /** 'full': the batch doesn't fit the event. Add a photo pack from the wallet, or upload the first ones that fit. */
-function NotEnoughSpace({ open, onOpenChange, event, need, weight, count, eventLeft, planLeft, onBack, onUpload }: {
+function NotEnoughSpace({ open, onOpenChange, event, need, weight, count, eventLeft, planLeft, payments, onBack, onUpload }: {
   open: boolean; onOpenChange: (v: boolean) => void; event: PhotoEvent; need: number; weight: number; count: number
-  eventLeft: number; planLeft: number; onBack: () => void; onUpload: (limit?: number) => Promise<void>
+  eventLeft: number; planLeft: number; payments: boolean; onBack: () => void; onUpload: (limit?: number) => Promise<void>
 }) {
   const api = useApi()
   const toast = useToast()
@@ -286,12 +254,14 @@ function NotEnoughSpace({ open, onOpenChange, event, need, weight, count, eventL
   const short = need - eventLeft
   const pack = PACKS.find((p) => p.photos >= short) ?? PACKS[PACKS.length - 1]
   const covers = pack.photos >= short
-  const firstFit = Math.floor(eventLeft / weight)
-  const canPay = wallet.data ? wallet.data.balance >= pack.price : false
-  const [choice, setChoice] = useState<'pack' | 'first'>(canPay || !firstFit ? 'pack' : 'first')
+  const talk = useTalkToUs()
+  const firstFit = Math.floor(Math.min(eventLeft, planLeft) / weight)
+  // A pack makes room in the event, not in the plan.
+  const canPay = payments && planLeft >= need && !!wallet.data && wallet.data.balance >= pack.price
+  const [choice, setChoice] = useState<'pack' | 'first'>(payments && (canPay || !firstFit) ? 'pack' : 'first')
   const [picked, setPicked] = useState(false)
   // Until the person picks, follow the wallet: pay for a pack when it can, else upload what fits.
-  useEffect(() => { if (wallet.data && !picked) setChoice(canPay || !firstFit ? 'pack' : 'first') }, [wallet.data]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (wallet.data && !picked) setChoice(payments && (canPay || !firstFit) ? 'pack' : 'first') }, [wallet.data]) // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState(false)
 
   const packNote = wallet.isError ? 'Only the studio owner can pay from the wallet.'
@@ -318,10 +288,17 @@ function NotEnoughSpace({ open, onOpenChange, event, need, weight, count, eventL
       footer={<>
         <Button variant="ghost" onClick={onBack} icon={<ChevronLeft size={14} />} className="mr-auto">Back</Button>
         <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
-        <Button variant="primary" loading={busy} disabled={choice === 'pack' ? !canPay : !firstFit} onClick={() => void go()}>
+        {!payments && !firstFit ? <Button variant="primary" onClick={() => talk(`room for ${fmt.count(need)} more photos in ${event.name}`)}>WhatsApp us</Button>
+        : <Button variant="primary" loading={busy} disabled={choice === 'pack' ? !canPay : !firstFit} onClick={() => void go()}>
           {choice === 'pack' ? `Pay ${fmt.rupees(pack.price)} and upload` : `Upload ${photosLabel(firstFit)}`}
-        </Button>
+        </Button>}
       </>}>
+      {!payments ? (
+        <p className="text-[13.5px] text-ink-2">
+          {firstFit ? <>You can upload the first {fmt.count(firstFit)} now; the rest stay on your computer. </> : null}
+          <button type="button" className="font-bold text-accent-text hover:underline" onClick={() => talk(`room for ${fmt.count(need)} more photos in ${event.name}`)}>Ask us on WhatsApp for more room</button>.
+        </p>
+      ) : <>
       <RadioCardGroup<'pack' | 'first'> label="What would you like to do?" value={choice} onChange={(v) => { setPicked(true); setChoice(v) }} options={[
         { value: 'pack', title: `Add ${fmt.count(pack.photos)} photos to this event`, description: packNote, disabled: !canPay && !!wallet.data },
         { value: 'first', title: firstFit ? `Upload the first ${fmt.count(firstFit)}` : 'Upload the first ones that fit', description: firstFit ? 'The rest stay on your computer.' : 'This event is full, so nothing fits yet.', disabled: !firstFit },
@@ -330,6 +307,7 @@ function NotEnoughSpace({ open, onOpenChange, event, need, weight, count, eventL
         {wallet.data && !canPay && <><Link to="/plan" className="font-bold text-accent-text hover:underline">Add money to your wallet</Link> · </>}
         Out of plan space altogether? <Link to="/plan" className="font-bold text-accent-text hover:underline">See plans</Link>
       </p>
+      </>}
     </Modal>
   )
 }

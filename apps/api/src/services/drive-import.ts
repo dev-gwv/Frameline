@@ -44,11 +44,11 @@ export async function queueImport(env: Env, imp: Pick<ImportRow, 'id' | 'studioI
   for (let i = 0; i < jobs.length; i += 100) await env.PHOTO_QUEUE.sendBatch(jobs.slice(i, i + 100))
 }
 
-/** EXIF "2024:01:02 10:11:12" → ISO, or undefined. */
+/** EXIF "2024:01:02 10:11:12" → ISO, or undefined. The camera clock is taken as Indian time, as the processor does. */
 export function exifTime(t?: string): string | undefined {
   const m = t && /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(t)
   if (!m) return undefined
-  const d = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`)
+  const d = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}+05:30`)
   return Number.isNaN(d.getTime()) ? undefined : d.toISOString()
 }
 
@@ -56,15 +56,12 @@ async function setItem(env: Env, id: string, patch: Partial<ItemRow>) {
   await getDb(env.DB).update(schema.driveImportItems).set(patch).where(eq(schema.driveImportItems.id, id)).run()
 }
 
-/** Bumps the import's counters and finishes it once nothing is waiting. */
-async function tally(env: Env, importId: string, d: { done?: number; skipped?: number; failed?: number }) {
-  const t = schema.driveImports
+/** Counts the import's items again (never adds up: a message that ran twice counted twice) and finishes it once
+ * none waits. Files skipped when it started have no item, so skipped is whatever of the total the rest isn't. */
+async function tally(env: Env, importId: string) {
   const db = getDb(env.DB)
-  if (d.done || d.skipped || d.failed) {
-    await db.update(t).set({
-      done: sql`${t.done} + ${d.done ?? 0}`, skipped: sql`${t.skipped} + ${d.skipped ?? 0}`, failed: sql`${t.failed} + ${d.failed ?? 0}`,
-    }).where(eq(t.id, importId)).run()
-  }
+  const n = (status: string) => sql`(SELECT count(*) FROM drive_import_items WHERE import_id = ${importId} AND status = ${status})`
+  await db.run(sql`UPDATE drive_imports SET done = ${n('done')}, failed = ${n('failed')}, skipped = max(0, total - ${n('done')} - ${n('failed')} - ${n('waiting')}) WHERE id = ${importId}`)
   await db.run(sql`UPDATE drive_imports SET status = 'done', finished_at = ${nowIso()} WHERE id = ${importId} AND status = 'running'
     AND NOT EXISTS (SELECT 1 FROM drive_import_items WHERE import_id = ${importId} AND status = 'waiting')`)
 }
@@ -72,11 +69,10 @@ async function tally(env: Env, importId: string, d: { done?: number; skipped?: n
 /** Stops an import whose Drive access is gone: every waiting item is skipped. */
 export async function failImport(env: Env, importId: string, error: string) {
   const db = getDb(env.DB)
-  const waiting = await db.select({ id: schema.driveImportItems.id }).from(schema.driveImportItems)
-    .where(and(eq(schema.driveImportItems.importId, importId), eq(schema.driveImportItems.status, 'waiting')))
   await db.update(schema.driveImportItems).set({ status: 'skipped', error }).where(and(eq(schema.driveImportItems.importId, importId), eq(schema.driveImportItems.status, 'waiting'))).run()
-  await db.update(schema.driveImports).set({ status: 'failed', error, finishedAt: nowIso(), skipped: sql`${schema.driveImports.skipped} + ${waiting.length}` })
+  await db.update(schema.driveImports).set({ status: 'failed', error, finishedAt: nowIso() })
     .where(and(eq(schema.driveImports.id, importId), eq(schema.driveImports.status, 'running'))).run()
+  await tally(env, importId)
 }
 
 /** Drive's own thumbnail at 2048 px, as the web copy (best effort: without it galleries load the original). */
@@ -111,11 +107,14 @@ async function copyToR2(env: Env, studioId: string, file: DriveFile, key: string
   return size
 }
 
+/** Tries before a file that keeps failing for no known reason is given up on (a dropped connection is not the file's fault). */
+const MAX_FILE_ATTEMPTS = 3
+
 /**
  * Queue handler for one `drive-import` message. Throws DriveBusy (and other passing errors) for the queue to retry;
  * a revoked connection fails the whole import.
  */
-export async function runDriveImport(env: Env, job: DriveImportJob): Promise<void> {
+export async function runDriveImport(env: Env, job: DriveImportJob, attempt = MAX_FILE_ATTEMPTS): Promise<void> {
   const db = getDb(env.DB)
   const [imp] = await db.select().from(schema.driveImports).where(eq(schema.driveImports.id, job.importId)).limit(1)
   if (!imp) return
@@ -124,6 +123,7 @@ export async function runDriveImport(env: Env, job: DriveImportJob): Promise<voi
   if (!items.length) return
   if (imp.status !== 'running') {
     for (const it of items) await setItem(env, it.id, { status: 'skipped', error: 'Import stopped' })
+    await tally(env, imp.id)
     return
   }
   const [ev] = await db.select().from(schema.events).where(and(eq(schema.events.id, imp.eventId), isNull(schema.events.deletedAt))).limit(1)
@@ -134,8 +134,11 @@ export async function runDriveImport(env: Env, job: DriveImportJob): Promise<voi
   const albumIds = [...new Set(items.map((i) => i.albumId))]
   const liveAlbums = new Set((await db.select({ id: schema.albums.id }).from(schema.albums)
     .where(and(inArray(schema.albums.id, albumIds), eq(schema.albums.eventId, ev.id), isNull(schema.albums.deletedAt)))).map((a) => a.id))
-  const already = new Set((await db.select({ f: schema.photos.driveFileId }).from(schema.photos)
-    .where(and(eq(schema.photos.eventId, ev.id), inArray(schema.photos.driveFileId, items.map((i) => i.fileId)), isNull(schema.photos.deletedAt)))).map((r) => r.f))
+  const have = await db.select({ f: schema.photos.driveFileId, id: schema.photos.id, at: schema.photos.createdAt }).from(schema.photos)
+    .where(and(eq(schema.photos.eventId, ev.id), inArray(schema.photos.driveFileId, items.map((i) => i.fileId)), isNull(schema.photos.deletedAt)))
+  const already = new Set(have.map((r) => r.f))
+  // Added by an earlier run of this very message that stopped before it could say so: done, not "already there".
+  const ours = new Map(have.filter((r) => r.at >= imp.createdAt).map((r) => [r.f, r.id]))
   const [studio] = await db.select({ used: schema.studios.photosUsed, limit: schema.studios.photosLimit, coverPhotos: schema.studios.saCoverPhotos })
     .from(schema.studios).where(eq(schema.studios.id, imp.studioId)).limit(1)
   // An import started under the studio's Studio AutoPilot plan counts photos kept against that plan, one each,
@@ -145,10 +148,16 @@ export async function runDriveImport(env: Env, job: DriveImportJob): Promise<voi
   let room = Math.min(planRoom, (ev.photoLimit - ev.photoCount) * unit)
 
   const byAlbum = new Map<string, { item: ItemRow; file: StoredFile }[]>()
-  let skipped = 0
-  let failed = 0
+  /** What has been copied so far goes in before the message is tried again, or its files would be left behind in R2. */
+  const keepAndRetry = async (e: unknown): Promise<never> => {
+    await addCopied(env, imp, ev, byAlbum, uploader)
+    await tally(env, imp.id)
+    throw e
+  }
   for (const it of items) {
-    const skip = async (error: string) => { await setItem(env, it.id, { status: 'skipped', error }); skipped++ }
+    const skip = (error: string) => setItem(env, it.id, { status: 'skipped', error })
+    const mine = ours.get(it.fileId)
+    if (mine) { await setItem(env, it.id, { status: 'done', photoId: mine }); continue }
     if (!liveAlbums.has(it.albumId)) { await skip('The album was deleted'); continue }
     if (already.has(it.fileId)) { await skip('Already in this event'); continue }
     if (room < unit) { await skip('No room left on the plan or in the event'); continue }
@@ -157,7 +166,7 @@ export async function runDriveImport(env: Env, job: DriveImportJob): Promise<voi
       file = await getFile(env, imp.studioId, it.fileId)
     } catch (e) {
       if (e instanceof DriveFileMissing) { await skip('Gone from Drive, or no longer shared with Frameline'); continue }
-      throw e
+      return keepAndRetry(e)
     }
     const why = file.trashed ? 'In the Drive trash' : notImportable({ mimeType: file.mimeType, size: Number(file.size ?? 0) })
     if (why) { await skip(why); continue }
@@ -175,16 +184,13 @@ export async function runDriveImport(env: Env, job: DriveImportJob): Promise<voi
       room -= unit
     } catch (e) {
       await env.MEDIA.delete([key, webCopyKey(key)]).catch(() => undefined)
-      if (e instanceof DriveBusy || e instanceof DriveRevoked) {
-        // Photos copied so far in this message still go in; the rest are retried (or the import fails).
-        await tally(env, imp.id, { done: await addCopied(env, imp, ev, byAlbum, uploader), skipped })
-        throw e
-      }
+      if (e instanceof DriveFileMissing) { await skip('Gone from Drive, or no longer shared with Frameline'); continue }
+      if (e instanceof DriveBusy || e instanceof DriveRevoked || attempt < MAX_FILE_ATTEMPTS) return keepAndRetry(e)
       await setItem(env, it.id, { status: 'failed', error: e instanceof Error ? e.message.slice(0, 300) : 'Copy failed' })
-      failed++
     }
   }
-  await tally(env, imp.id, { done: await addCopied(env, imp, ev, byAlbum, uploader), skipped, failed })
+  await addCopied(env, imp, ev, byAlbum, uploader)
+  await tally(env, imp.id)
   await publishTopics(env, imp.studioId, ['photos', 'albums', 'events', 'usage', 'misc']).catch(() => undefined)
 }
 

@@ -52,9 +52,24 @@ export function useMyFavourites(shortId: string, enabled: boolean) {
     retry: false,
     queryFn: async () => {
       const items = await api.listMyFavourites(shortId)
-      guest.patchSession(shortId, { favourites: items.map((p) => p.id), favPhotos: Object.fromEntries(items.map((p) => [p.id, snapshot(p)])) })
+      // Added to what this device has, not in its place: hearts tapped before signing up are only here.
+      guest.patchSession(shortId, (s) => ({
+        favourites: [...s.favourites.filter((id) => !items.some((p) => p.id === id)), ...items.map((p) => p.id)],
+        favPhotos: { ...s.favPhotos, ...Object.fromEntries(items.map((p) => [p.id, snapshot(p)])) },
+      }))
       return items
     },
+  })
+}
+
+/** Photos by id: one opened from a shared link, or favourites kept on this device (a picture's address works for a day). */
+export function usePhotosById(shortId: string, ids: string[], enabled = true) {
+  const api = useApi()
+  const wanted = ids.slice(-100)
+  return useQuery({
+    queryKey: ['photos', 'ids', up(shortId), wanted.join(',')],
+    enabled: enabled && wanted.length > 0,
+    queryFn: async () => (await api.listPublicPhotos(shortId, { ids: wanted, limit: 100 })).items,
   })
 }
 

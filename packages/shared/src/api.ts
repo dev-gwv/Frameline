@@ -86,6 +86,8 @@ export interface ResolvedGuestLink {
 export interface PublicPhotosQuery {
   albumId?: ID
   personId?: ID
+  /** Only these photos (at most 100), whichever album they are in. */
+  ids?: ID[]
   sort?: PhotoSort
   /** Most-favourited first (the gallery's Highlights). */
   highlights?: boolean
@@ -396,6 +398,8 @@ export interface FramelineApi {
   getDrive(): Promise<DriveStatus>
   /** Google's consent page for connecting the studio's Drive (owner). Open it; it comes back to /settings/drive. */
   connectDrive(): Promise<{ authorizationUrl: string }>
+  /** Finishes connecting with what Google sent back to /settings/drive (`drive_code`, `drive_state`); the owner who started it. */
+  finishDriveConnect(code: string, state: string): Promise<DriveStatus>
   updateDrive(patch: { defaultForNewEvents: boolean }): Promise<DriveStatus>
   /** Revokes Frameline's access (owner). Files already in Drive stay there. */
   disconnectDrive(): Promise<void>
@@ -1089,6 +1093,8 @@ export function createMockApi(persist?: Persistence, opts: { latency?: number } 
       await wait(latency)
       const events = new Set<ID>()
       ids.forEach((id) => { const p = getPhotoMerged(id); if (p) { events.add(p.eventId); patchPhoto(id, patch) } })
+      // Copies in other albums are the same picture: hidden and shown together (as the API does).
+      if (patch.hidden !== undefined) for (const [copy, from] of Object.entries(state.extra.copiedFrom)) if (ids.includes(from)) patchPhoto(copy, { hidden: patch.hidden })
       invalidate()
       events.forEach(recount); emit('photos', 'albums', 'events')
     },
@@ -1535,8 +1541,8 @@ export function createMockApi(persist?: Persistence, opts: { latency?: number } 
     async listPublicPhotos(shortId, q = {}) {
       await wait(latency)
       const e = findEvent(shortId)
-      const albums = publicAlbums(e).filter((a) => (q.albumId ? a.id === q.albumId : a.kind === 'album'))
-      let items = albums.flatMap(albumPhotos).filter(visibleToGuests)
+      const albums = publicAlbums(e).filter((a) => (q.albumId ? a.id === q.albumId : !!q.ids || a.kind === 'album'))
+      let items = albums.flatMap(albumPhotos).filter((p) => visibleToGuests(p) && (!q.ids || q.ids.includes(p.id)))
       if (q.personId) items = items.filter((p) => p.faces.some((f) => f.personId === q.personId))
       items = q.highlights ? [...items].sort((a, b) => b.favourites - a.favourites || a.id.localeCompare(b.id)) : sortPhotos(items, q.sort)
       const offset = q.offset ?? 0
@@ -2106,6 +2112,7 @@ export function createMockApi(persist?: Persistence, opts: { latency?: number } 
       emit('studio')
       return { authorizationUrl: '/settings/drive?drive=connected' }
     },
+    async finishDriveConnect() { await wait(latency / 2); return driveStatus() },
     async updateDrive(patch) {
       await wait(latency / 2)
       needDrive()

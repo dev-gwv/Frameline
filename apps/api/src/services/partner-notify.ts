@@ -77,7 +77,13 @@ export async function sendPartnerNotices(env: Env, fetchImpl: typeof fetch = fet
       // 404: Studio AutoPilot no longer knows the project. Nothing to retry.
       ok = res.ok || res.status === 404
     } catch { ok = false }
-    if (ok) { await env.KV.delete(k.name); sent++; continue }
+    if (ok) {
+      sent++
+      // Something changed while this one was on its way: that notice still has to go.
+      const now2 = await env.KV.get<Pending>(k.name, 'json')
+      if (!now2 || JSON.stringify(now2) === JSON.stringify(p)) await env.KV.delete(k.name)
+      continue
+    }
     const attempts = p.attempts + 1
     if (attempts >= MAX_ATTEMPTS) { await env.KV.delete(k.name); continue }
     await env.KV.put(k.name, JSON.stringify({ ...p, attempts, due: now + 60 * 2 ** attempts }), { expirationTtl: 86_400 })

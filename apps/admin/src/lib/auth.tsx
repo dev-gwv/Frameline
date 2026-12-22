@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
-import { API_URL, queryClient, useHttpApi } from './api'
+import { ApiError } from '@frameline/shared'
+import { Button } from '@frameline/ui'
+import { API_URL, chooseStudio, chosenStudio, queryClient, useHttpApi } from './api'
 
 /**
  * Session for the admin app, with one interface for both data modes:
@@ -8,13 +10,17 @@ import { API_URL, queryClient, useHttpApi } from './api'
  * - Real API: email codes, passwords and Google go through /v1/auth; tokens refresh automatically.
  * Screens call requestCode → verifyCode (or signInWithPassword) and never touch tokens.
  */
-export interface SessionUser { id: string; name: string; email: string; role: 'owner' | 'editor' | 'uploader' }
+export interface SessionUser { id: string; name: string; email: string; role: 'owner' | 'editor' | 'uploader'; studioId?: string; /** Every studio this person is in. */ studios?: { id: string; name: string }[] }
 export interface VerifyResult { user: SessionUser; isNewUser: boolean }
 
 interface AuthCtx {
   user: SessionUser | null
   /** True while the stored session is being checked on start-up (real API only). */
   loading: boolean
+  /** The stored session couldn't be checked: no connection, or the server is down. Not the same as signed out. */
+  unreachable: boolean
+  /** Opens another studio this person belongs to. */
+  switchStudio(id: string): void
   mode: 'demo' | 'api'
   requestCode(email: string): Promise<{ resendAfter: number; devCode?: string }>
   verifyCode(email: string, code: string, extra?: { name?: string; studioName?: string }): Promise<VerifyResult>
@@ -52,6 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const http = useHttpApi()
   const [user, setUser] = useState<SessionUser | null>(readSession)
   const [loading, setLoading] = useState(!!http)
+  const [unreachable, setUnreachable] = useState(false)
 
   const set = useCallback((u: SessionUser | null) => { setUser(u); writeSession(u) }, [])
 
@@ -59,8 +66,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loadMe = useCallback(async (): Promise<SessionUser | null> => {
     if (!http) return null
     const me = await http.auth.me()
-    const m = me.memberships[0]
-    return { id: me.user.id, name: me.user.name || nameFromEmail(me.user.email), email: me.user.email, role: m?.role ?? 'owner' }
+    const m = me.memberships.find((x) => x.studioId === chosenStudio()) ?? me.memberships[0]
+    chooseStudio(me.memberships.length > 1 ? m?.studioId : undefined)
+    return { id: me.user.id, name: me.user.name || nameFromEmail(me.user.email), email: me.user.email, role: m?.role ?? 'owner', studioId: m?.studioId, studios: me.memberships.map((x) => ({ id: x.studioId, name: x.studioName })) }
   }, [http])
 
   useEffect(() => {
@@ -68,12 +76,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false
     ;(async () => {
       try {
-        if (location.pathname === '/auth/callback') await http.auth.acceptOAuthFragment(location.hash)
+        if (location.pathname === '/auth/callback' && await http.auth.acceptOAuthFragment(location.hash)) {
+          // Maybe another person than last time: nothing kept for them applies.
+          set(null)
+          chooseStudio(new URLSearchParams(location.search).get('studio') ?? undefined)
+        }
         const signedIn = await http.auth.isSignedIn()
         const u = signedIn ? await loadMe() : null
         if (!cancelled) set(u)
-      } catch {
-        if (!cancelled) set(null)
+      } catch (e) {
+        if (cancelled) return
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429) set(null)
+        else setUnreachable(true) // still signed in: someone on a train shouldn't be sent to the sign-in page
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -84,6 +98,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthCtx>(() => ({
     user,
     loading,
+    unreachable,
+    switchStudio(id) { chooseStudio(id); location.assign('/') },
     mode: http ? 'api' : 'demo',
     async requestCode(email) {
       if (http) { const r = await http.auth.requestOtp(email); return { resendAfter: r.resendAfter, devCode: r.devCode } }
@@ -146,10 +162,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async signOut(opts) {
       try { if (http) await http.auth.logout(opts) } finally {
         if (!http) writeSession(null)
+        chooseStudio(undefined)
         set(null); queryClient.clear()
       }
     },
-  }), [user, loading, http, loadMe, set])
+  }), [user, loading, unreachable, http, loadMe, set])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
@@ -162,9 +179,18 @@ export function useAuth() {
 
 /** Redirects to /login (remembering where the user was going) when signed out. */
 export function RequireAuth({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth()
+  const { user, loading, unreachable } = useAuth()
   const location = useLocation()
   if (loading) return <div className="grid h-full place-items-center text-[13px] text-ink-3" aria-busy="true">Checking your session…</div>
+  if (!user && unreachable) {
+    return (
+      <div className="grid h-full min-h-dvh place-content-center justify-items-center gap-3 p-6 text-center">
+        <b className="text-[17px]">Can’t reach Frameline</b>
+        <p className="text-[13.5px] text-ink-2">You’re still signed in. Check your connection and try again.</p>
+        <Button variant="primary" onClick={() => window.location.reload()}>Try again</Button>
+      </div>
+    )
+  }
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
   return <>{children}</>
 }

@@ -41,8 +41,24 @@ describe('photo processing failures', () => {
     expect(guestCanSee(row!)).toBe(false)
   })
 
-  it('retries a processor outage, and gives up after the last attempt', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('down', { status: 503 })))
+  it('waits out an outage: a photo is never marked failed because the processor was down', async () => {
+    const sent: { body: Record<string, unknown>; delay?: number }[] = []
+    const queue = { send: async (body: Record<string, unknown>, o?: { delaySeconds?: number }) => { sent.push({ body, delay: o?.delaySeconds }) } }
+    const p = await processingPhoto()
+    const job: PhotoJob = { kind: 'process-photo', photoId: p.id, eventId: p.eventId, studioId: p.studioId, key: 'k', quality: 'web' }
+    for (const answer of [async () => new Response('no available server', { status: 503 }), async () => { throw new TypeError('connection refused') }]) {
+      vi.stubGlobal('fetch', vi.fn(answer))
+      const batch = createMessageBatch<PhotoJob>('frameline-photos', [{ id: `m${Date.now()}`, timestamp: new Date(), attempts: MAX_PROCESS_ATTEMPTS, body: job }])
+      const ctx = createExecutionContext()
+      await handlePhotoQueue(batch, { ...withProcessor, PHOTO_QUEUE: queue } as never)
+      expect((await getQueueResult(batch, ctx)).explicitAcks.length).toBe(1)
+    }
+    expect(sent).toEqual(Array(2).fill({ body: { ...job, outages: 1 }, delay: 60 }))
+    expect(await status(p.id)).toBe('processing')
+  })
+
+  it('retries an error of the processor’s own, and gives up after the last attempt', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"processing_failed"}', { status: 500 })))
     const p = await processingPhoto()
     const job: PhotoJob = { kind: 'process-photo', photoId: p.id, eventId: p.eventId, studioId: p.studioId, key: 'k', quality: 'web' }
     const first = await run(job, 1)

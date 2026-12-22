@@ -14,7 +14,7 @@ import { limits } from '../middleware/rate-limit'
 import { User } from '../schemas/domain'
 import { audit } from '../services/audit'
 import { getMailer, otpEmail } from '../services/mailer'
-import { ensureUser, normalizeEmail } from '../services/provisioning'
+import { acceptInvites, ensureUser, normalizeEmail } from '../services/provisioning'
 import { issueSession, revokeFamily, revokeRefreshToken, rotateRefreshToken } from '../services/sessions'
 
 export const OTP_TTL_MS = 10 * 60_000
@@ -140,6 +140,8 @@ authRoutes.openapi(createRoute({
   // Hash something even when the user doesn't exist so timing doesn't reveal accounts.
   const valid = user?.passwordHash ? await verifyPassword(password, user.passwordHash) : (await hashPassword(password), false)
   if (!user || !valid) throw new Unauthorized('Email or password is wrong. Try again or sign in with an email code.', 'invalid_credentials')
+  // Invites are accepted at sign-in, whichever way: a password sign-in used to leave them waiting.
+  if (user.emailVerifiedAt) await acceptInvites(db, user.id, user.email)
   const { id: _id, ...tokens } = await issueSession(c, user)
   audit(c, 'auth.login', { type: 'user', id: user.id }, { method: 'password' }, user.id)
   return c.json({ ...tokens, user: userView(user), isNewUser: false }, 200)
@@ -249,10 +251,14 @@ authRoutes.openapi(createRoute({
 }), async (c) => {
   if (!c.env.GOOGLE_CLIENT_ID || !c.env.GOOGLE_CLIENT_SECRET) throw new NotConfigured('Google sign-in', 'Google sign-in is not configured (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).')
   const { redirect, mode } = c.req.valid('query')
+  const target = safeRedirect(c.env, redirect)
+  // Without the cookie nothing ties the answer to this browser, so mode=json is for native apps only: their tokens
+  // go to the app's own address, never to the web app.
+  if (mode === 'json' && target.startsWith('/')) throw new BadRequest('mode=json needs a native app redirect.', 'oauth_invalid')
   const state = randomToken(24)
   const verifier = randomToken(48)
   const challenge = toBase64Url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)))
-  await c.env.KV.put(`oauth:google:${state}`, JSON.stringify({ verifier, redirect: safeRedirect(c.env, redirect) }), { expirationTtl: 600 })
+  await c.env.KV.put(`oauth:google:${state}`, JSON.stringify({ verifier, redirect: target, mode }), { expirationTtl: 600 })
   setCookie(c, STATE_COOKIE, state, { httpOnly: true, secure: true, sameSite: 'Lax', path: '/v1/auth/google', maxAge: 600 })
   const url = new URL(GOOGLE_AUTH)
   url.search = new URLSearchParams({
@@ -276,9 +282,11 @@ authRoutes.openapi(createRoute({
   const cookie = getCookie(c, STATE_COOKIE)
   deleteCookie(c, STATE_COOKIE, { path: '/v1/auth/google', secure: true })
   if (!code || !state) throw new BadRequest('Missing code or state.', 'oauth_invalid')
-  const stored = await c.env.KV.get<{ verifier: string; redirect: string }>(`oauth:google:${state}`, 'json')
-  // Mobile (mode=json) flows have no cookie; the KV-stored single-use state still binds the request.
-  if (!stored || (cookie !== undefined && !timingSafeEqual(cookie, state))) throw new BadRequest('Sign-in link expired or was already used. Start again.', 'oauth_state_mismatch')
+  const stored = await c.env.KV.get<{ verifier: string; redirect: string; mode?: 'redirect' | 'json' }>(`oauth:google:${state}`, 'json')
+  // The browser that started must be the one that comes back: otherwise someone could finish their own Google sign-in
+  // on another person's computer and have them upload into the wrong studio. Only native apps (mode=json) have no cookie.
+  const sameBrowser = cookie !== undefined ? timingSafeEqual(cookie, state) : stored?.mode === 'json'
+  if (!stored || !sameBrowser) throw new BadRequest('Sign-in link expired or was already used. Start again.', 'oauth_state_mismatch')
   await c.env.KV.delete(`oauth:google:${state}`)
 
   const tokenRes = await fetch(GOOGLE_TOKEN, {

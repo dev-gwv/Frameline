@@ -103,10 +103,10 @@ export function trashAge(e: PhotoEvent, now = Date.now()) {
 export function guessType(name: string, preset: PresetId): EventType {
   const n = name.toLowerCase()
   const rules: [RegExp, EventType][] = [
-    [/wedding|shaadi|sangeet|haldi|mehendi|reception|vivah/, 'wedding'], [/engage|roka|sagai/, 'engagement'],
+    [/wedding|shaadi|sangeet|haldi|mehendi|reception|vivah/, 'wedding'], [/engage|\broka\b|sagai/, 'engagement'],
     [/birthday|bday/, 'birthday'], [/baby|newborn|naming|annaprashan/, 'baby'], [/pre.?wedding|couple/, 'couple'],
-    [/school|annual day|college|convocation|graduation/, 'school'], [/marathon|run|race|cycl|match|tournament|sports/, 'sports'],
-    [/offsite|conference|summit|corporate|launch|meet/, 'corporate'], [/family|reunion|anniversary/, 'family'],
+    [/school|annual day|college|convocation|graduation/, 'school'], [/marathon|\b(run|race|match)\b|cycl|tournament|sports/, 'sports'],
+    [/offsite|conference|summit|corporate|\b(launch|meet)\b/, 'corporate'], [/family|reunion|anniversary/, 'family'],
   ]
   for (const [re, t] of rules) if (re.test(n)) return t
   return preset === 'race' ? 'sports' : preset === 'open-corporate' ? 'corporate' : 'other'

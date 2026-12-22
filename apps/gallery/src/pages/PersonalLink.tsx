@@ -4,10 +4,10 @@ import { Link2Off, WifiOff } from 'lucide-react'
 import { decodeGuestLink, type GuestLinkPayload, type GuestSession } from '@frameline/shared'
 import { useApi } from '../lib/api'
 import { authFrom, guest } from '../lib/guest'
-import { isNetwork } from '../lib/errors'
+import { friendlyError, isNetwork, isNotFound } from '../lib/errors'
 import { CodeForm, StatePage, WideButton } from '../components/common'
 
-type LinkError = 'bad' | 'missing' | 'offline'
+type LinkError = 'bad' | 'missing' | 'offline' | { title: string; body: string }
 
 /**
  * /s/:code (album + face links) and /v/:code (VIP links).
@@ -35,7 +35,8 @@ export function PersonalLink() {
         session = r.session
         trusted = r.kind === 'v' && isVipPath
       } catch (err) {
-        if (isNetwork(err)) throw err
+        // Only a code the server doesn't know is read here; a busy server must not cost a VIP link its rights.
+        if (!isNotFound(err)) throw err
         payload = decodeGuestLink(token)
       }
       if (!payload) { setError('bad'); return }
@@ -48,7 +49,7 @@ export function PersonalLink() {
       const name = payload.n
       guest.patchSession(event.shortId, (s) => ({
         ...(name ? { greeting: name } : {}),
-        ...(vip ? { vip } : {}),
+        ...(vip ? { vip, vipCode: session ? token : undefined } : {}),
         ...(session ? { auth: authFrom(session, s.auth) } : {}),
         ...(session && vip?.pin ? { pin: s.pin === 'typed' ? 'typed' : 'embedded' } : {}),
         ...(vip?.skipLogin ? { webChosen: true } : {}),
@@ -60,8 +61,7 @@ export function PersonalLink() {
     }
     open().catch((err) => {
       if (cancelled) return
-      // Unknown event (404) or a blocked/removed gallery both read as "no longer here".
-      setError(isNetwork(err) ? 'offline' : 'missing')
+      setError(isNetwork(err) ? 'offline' : isNotFound(err) ? 'missing' : friendlyError(err, 'The link didn’t open'))
     })
     return () => { cancelled = true }
   }, [api, token, isVipPath, navigate])
@@ -69,6 +69,13 @@ export function PersonalLink() {
   if (error === 'offline') {
     return (
       <StatePage icon={<WifiOff size={24} />} tone="neutral" title="You seem to be offline" body="We couldn’t open your link. Check your internet connection and try again.">
+        <WideButton onClick={() => location.reload()}>Try again</WideButton>
+      </StatePage>
+    )
+  }
+  if (typeof error === 'object' && error) {
+    return (
+      <StatePage icon={<WifiOff size={24} />} tone="neutral" title={error.title} body={error.body}>
         <WideButton onClick={() => location.reload()}>Try again</WideButton>
       </StatePage>
     )

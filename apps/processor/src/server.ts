@@ -5,7 +5,7 @@ import { z } from 'zod'
 import type { ProcessorEnv } from './env.ts'
 import { r2Client } from './r2.ts'
 import { detectAndEmbed } from './faces.ts'
-import { readExif, type ExifSummary } from './exif.ts'
+import { openImage, upright as makeUpright, LIMITS, UnsupportedFile, type OpenedImage } from './image.ts'
 import { renderDownload } from './render.ts'
 import { Limiter } from './limiter.ts'
 
@@ -69,6 +69,7 @@ export function buildServer(env: ProcessorEnv) {
       const jpeg = await renderDownload(original, { size: job.size, rotation: job.rotation, watermark: job.watermark })
       return new Response(new Uint8Array(jpeg), { headers: { 'Content-Type': 'image/jpeg', 'Content-Length': String(jpeg.byteLength) } })
     } catch (err) {
+      if (err instanceof UnsupportedFile) return c.json({ error: 'unsupported_file', detail: err.message }, 422)
       console.error(JSON.stringify({ level: 'error', msg: 'render failed', key: job.key, error: String(err) }))
       return c.json({ error: 'render_failed', detail: String(err) }, 502)
     } })
@@ -89,7 +90,8 @@ export function buildServer(env: ProcessorEnv) {
       let upright: Buffer
       try {
         // Upright, and no bigger than it needs to be: a face fills a selfie, so 1600 px is plenty.
-        upright = await sharp(bytes).rotate().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 92 }).toBuffer()
+        const { source } = await openImage(bytes)
+        upright = await sharp(source, LIMITS).rotate().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 92 }).toBuffer()
       } catch (err) {
         return c.json({ error: 'unsupported_file', detail: String(err) }, 422)
       }
@@ -121,16 +123,17 @@ export function buildServer(env: ProcessorEnv) {
       const bytes = await r2.getObject(job.bucket, key)
       const buffer = Buffer.from(bytes)
       // Turn the photo upright first: cameras store portrait shots sideways plus an EXIF orientation tag, and
-      // faces lying on their side aren't found. 422 when the file can't be decoded at all (a video, HEIC this
-      // build can't read, a corrupt upload): apps/api then marks the photo `failed` instead of retrying.
+      // faces lying on their side aren't found. 422 when the file can't be decoded at all (a video, an
+      // impossible size, a corrupt upload): apps/api then marks the photo `failed` instead of retrying.
       let upright: Buffer
-      let exif: ExifSummary = {}
+      let opened: OpenedImage
       try {
-        exif = readExif((await sharp(buffer).metadata()).exif)
-        upright = await sharp(buffer).rotate().toBuffer()
+        opened = await openImage(buffer)
+        upright = await makeUpright(opened.source)
       } catch (err) {
         return c.json({ error: 'unsupported_file', detail: String(err) }, 422)
       }
+      const { exif } = opened
       const result = await detectAndEmbed(upright)
       // Download renditions next to the original (…/<photoId>/renditions/2048.jpg and 3072.jpg), which
       // GET /v1/public/photos/:id/download serves. Unwatermarked: the API serves them only when no watermark
@@ -139,7 +142,7 @@ export function buildServer(env: ProcessorEnv) {
       if (!job.reindex) {
         const dir = key.replace(/\/[^/]+$/, '')
         for (const size of RENDITION_SIZES) {
-          const jpeg = await sharp(upright).resize(size, size, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85, mozjpeg: true }).toBuffer()
+          const jpeg = await sharp(opened.source, LIMITS).autoOrient().flatten({ background: '#ffffff' }).resize(size, size, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85, mozjpeg: true }).toBuffer()
           await r2.putObject(job.bucket, `${dir}/renditions/${size}.jpg`, jpeg, 'image/jpeg')
         }
       }

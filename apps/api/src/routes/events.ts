@@ -1,6 +1,6 @@
 import { createRoute, z } from '@hono/zod-openapi'
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm'
-import { BASE_RENEWAL, PACKS, RENEWAL_CREDIT_DISCOUNT, TRASH_DAYS, selfieHasNoFace, withSettingsDefaults, type EventHost as Host } from '@frameline/shared'
+import { and, asc, count, desc, eq, isNotNull, isNull, lt } from 'drizzle-orm'
+import { BASE_RENEWAL, PACKS, RENEWAL_CREDIT_DISCOUNT, TRASH_DAYS, selfieHasNoFace, type EventHost as Host } from '@frameline/shared'
 import type { Env } from '../env'
 import { getDb, schema } from '../db/client'
 import { accessRequestOut, eventOut, filmOut, guestOut, personOut } from '../db/mappers'
@@ -27,6 +27,8 @@ import { createEvent, eventForMember, galleryExpiry, newPin } from '../services/
 import { emit } from '../services/realtime'
 import { queuePartnerNotice } from '../services/partner-notify'
 import { background } from '../lib/http'
+import { inIds, jsonSet } from '../lib/sql'
+import { countInviteMail } from '../services/mail-limits'
 import { vectorIndex } from '../services/vectors'
 
 export const eventRoutes = createRouter()
@@ -46,7 +48,7 @@ eventRoutes.openapi(createRoute({
   const rows = await getDb(c.env.DB).select().from(e).where(and(
     eq(e.studioId, m.studioId),
     status ? eq(e.status, status) : undefined,
-    m.role === 'uploader' ? inArray(e.id, m.eventIds) : undefined,
+    m.role === 'uploader' ? inIds(e.id, m.eventIds) : undefined,
     afterCursor(e.createdAt, e.id, 'desc', cursor),
     isNull(e.deletedAt),
   )).orderBy(desc(e.createdAt), desc(e.id)).limit(limit + 1)
@@ -65,7 +67,13 @@ eventRoutes.openapi(createRoute({
   const id = await createEvent(db, m.studioId, input)
   audit(c, 'event.create', { type: 'event', id }, { name: input.name, preset: input.preset })
   emit(c, m.studioId, 'events', 'albums')
-  return c.json(eventOut(await eventForMember(db, m, id)), 201)
+  const ev = await eventForMember(db, m, id)
+  // The host given with the event is invited like one added later. The event is made either way.
+  if (ev.hosts.length) {
+    background(c, countInviteMail(c.env, m.studioId, ev.hosts.length).then(() => inviteHosts(c.env, ev, ev.hosts))
+      .catch((e) => console.error(JSON.stringify({ level: 'error', msg: 'host invite failed', eventId: id, error: String(e) }))))
+  }
+  return c.json(eventOut(ev), 201)
 })
 
 eventRoutes.openapi(createRoute({
@@ -95,7 +103,7 @@ eventRoutes.openapi(createRoute({
   if (patch.endDate === '') norm.endDate = null
   // A later date keeps the gallery open a year past it; an earlier one never shortens what the studio has.
   const expiresAt = norm.date ? galleryExpiry(norm.date, ev.expiresAt) : undefined
-  let invited: Host[] = []
+  const invited: Host[] = []
   if (patch.hosts) {
     // Clients may add/remove hosts and change `access`; `status` and `invitedAt` stay server-owned.
     const before = new Map(ev.hosts.map((h) => [h.id, h]))
@@ -108,8 +116,12 @@ eventRoutes.openapi(createRoute({
       return fresh
     })
   }
+  // Someone already a host of this event (removed and put back in one save, or listed twice) isn't written to again.
+  const known = new Set(ev.hosts.map((h) => h.email.toLowerCase()).filter(Boolean))
+  const toInvite = invited.filter((h) => h.email && !known.has(h.email.toLowerCase()))
+  if (toInvite.length) await countInviteMail(c.env, m.studioId, toInvite.length)
   if (Object.keys(norm).length) await db.update(schema.events).set({ ...norm, ...(expiresAt ? { expiresAt } : {}) }).where(eq(schema.events.id, ev.id)).run()
-  if (invited.length) await inviteHosts(c.env, ev, invited).catch(() => undefined)
+  if (toInvite.length) await inviteHosts(c.env, ev, toInvite)
   audit(c, 'event.update', { type: 'event', id: ev.id }, { fields: Object.keys(patch) })
   // Archived or back: Studio AutoPilot shows the gallery's state, so tell it.
   if (patch.status && patch.status !== ev.status) background(c, queuePartnerNotice(c.env, ev.id, 'status'))
@@ -130,7 +142,7 @@ eventRoutes.openapi(createRoute({
   if (patch.pin && patch.pin === ev.settings.fullAccessPin) {
     throw new ValidationFailed([{ field: 'pin', in: 'body', message: 'Use a different PIN from the full-access PIN', code: 'pin_clash' }])
   }
-  await db.update(schema.events).set({ settings: withSettingsDefaults({ ...withSettingsDefaults(ev.settings), ...patch }) }).where(eq(schema.events.id, ev.id)).run()
+  await db.update(schema.events).set({ settings: jsonSet(schema.events.settings, patch) }).where(eq(schema.events.id, ev.id)).run()
   audit(c, 'event.settings', { type: 'event', id: ev.id }, { patch })
   background(c, queuePartnerNotice(c.env, ev.id, patch.pin ? 'pin' : 'settings'))
   emit(c, m.studioId, 'events')
@@ -147,7 +159,7 @@ eventRoutes.openapi(createRoute({
   const db = getDb(c.env.DB)
   const ev = await eventForMember(db, m, c.req.valid('param').id)
   const pin = newPin(ev.settings.fullAccessPin)
-  await db.update(schema.events).set({ settings: { ...withSettingsDefaults(ev.settings), pin } }).where(eq(schema.events.id, ev.id)).run()
+  await db.update(schema.events).set({ settings: jsonSet(schema.events.settings, { pin }) }).where(eq(schema.events.id, ev.id)).run()
   audit(c, 'event.pin_reset', { type: 'event', id: ev.id })
   background(c, queuePartnerNotice(c.env, ev.id, 'pin'))
   emit(c, m.studioId, 'events')
@@ -165,7 +177,7 @@ eventRoutes.openapi(createRoute({
   const db = getDb(c.env.DB)
   const ev = await eventForMember(db, m, c.req.valid('param').id)
   const pin = newPin(ev.settings.pin)
-  await db.update(schema.events).set({ settings: { ...withSettingsDefaults(ev.settings), fullAccessPin: pin } }).where(eq(schema.events.id, ev.id)).run()
+  await db.update(schema.events).set({ settings: jsonSet(schema.events.settings, { fullAccessPin: pin }) }).where(eq(schema.events.id, ev.id)).run()
   audit(c, 'event.full_pin_set', { type: 'event', id: ev.id })
   background(c, queuePartnerNotice(c.env, ev.id, 'pin'))
   emit(c, m.studioId, 'events')
@@ -182,8 +194,7 @@ eventRoutes.openapi(createRoute({
   const m = membershipOf(c)
   const db = getDb(c.env.DB)
   const ev = await eventForMember(db, m, c.req.valid('param').id)
-  const { fullAccessPin: _old, ...settings } = withSettingsDefaults(ev.settings)
-  await db.update(schema.events).set({ settings }).where(eq(schema.events.id, ev.id)).run()
+  await db.update(schema.events).set({ settings: sql`json_remove(${schema.events.settings}, '$.fullAccessPin')` }).where(eq(schema.events.id, ev.id)).run()
   audit(c, 'event.full_pin_cleared', { type: 'event', id: ev.id })
   background(c, queuePartnerNotice(c.env, ev.id, 'pin'))
   emit(c, m.studioId, 'events')
@@ -199,7 +210,7 @@ async function inviteHosts(env: Env, ev: typeof schema.events.$inferSelect, host
   for (const h of hosts) {
     const what = h.access === 'upload' ? 'upload photos to' : 'help run'
     const text = `You've been added as a host so you can ${what} ${ev.name} on Frameline. Open ${link} with this ${h.email ? 'email' : 'number'} to accept.`
-    if (h.email) await getMailer(env).send({ to: h.email, subject: `You're a host for ${ev.name}`, text })
+    if (h.email) await getMailer(env).send({ to: h.email, subject: `You're a host for ${ev.name}`, text }).catch((e) => console.error(JSON.stringify({ level: 'error', msg: 'host invite failed', eventId: ev.id, error: String(e) })))
     else console.log(JSON.stringify({ level: 'info', msg: 'host invite (simulated SMS/WhatsApp — not sent)', to: h.phone, text }))
   }
 }
@@ -210,6 +221,10 @@ export async function purgeEvent(env: Env, studioId: string, eventId: string) {
   const vectors = await db.select({ v: schema.faces.vectorId }).from(schema.faces).where(and(eq(schema.faces.eventId, eventId), isNotNull(schema.faces.vectorId)))
   await db.batch([
     db.delete(schema.cameras).where(eq(schema.cameras.eventId, eventId)),
+    // A printed QR due to switch to another event switches now instead of dying with this one.
+    db.update(schema.smartQrs).set({ scheduledEventId: null, scheduledAt: null }).where(eq(schema.smartQrs.scheduledEventId, eventId)),
+    db.update(schema.smartQrs).set({ eventId: sql`scheduled_event_id`, scheduledEventId: null, scheduledAt: null })
+      .where(and(eq(schema.smartQrs.eventId, eventId), isNotNull(schema.smartQrs.scheduledEventId))),
     db.delete(schema.smartQrs).where(eq(schema.smartQrs.eventId, eventId)),
     db.delete(schema.events).where(eq(schema.events.id, eventId)),
   ])
@@ -604,8 +619,14 @@ export async function purgeTrash(env: Env, now = Date.now()): Promise<number> {
   const cutoff = new Date(now - TRASH_DAYS * 86_400_000).toISOString()
   const due = await getDb(env.DB).select({ id: schema.events.id, studioId: schema.events.studioId }).from(schema.events)
     .where(and(isNotNull(schema.events.deletedAt), lt(schema.events.deletedAt, cutoff))).limit(50)
-  for (const e of due) await purgeEvent(env, e.studioId, e.id)
-  return due.length
+  let purged = 0
+  for (const e of due) {
+    // One event that can't be deleted must not keep every other one.
+    try { await purgeEvent(env, e.studioId, e.id); purged++ } catch (err) {
+      console.error(JSON.stringify({ level: 'error', msg: 'event purge failed', eventId: e.id, error: String(err) }))
+    }
+  }
+  return purged
 }
 
 eventRoutes.openapi(createRoute({

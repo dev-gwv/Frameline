@@ -53,8 +53,11 @@ export function usePendingDeletes() {
 
 /* ---------------- Files waiting for the Upload modal ---------------- */
 
-let files: File[] = []
-export function setPendingFiles(next: File[]) { files = next; emit() }
-export function usePendingFiles() { return useSyncExternalStore(subscribe, () => files) }
+const NONE: File[] = []
+let files = NONE
+let filesFor: ID | null = null
+/** Kept with their event: photos chosen for one wedding must never turn up in the next one's upload. */
+export function setPendingFiles(eventId: ID, next: File[]) { files = next; filesFor = eventId; emit() }
+export function usePendingFiles(eventId: ID) { return useSyncExternalStore(subscribe, () => (filesFor === eventId ? files : NONE)) }
 
 export const isImage = (f: File) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif|tiff?|gif|avif)$/i.test(f.name)

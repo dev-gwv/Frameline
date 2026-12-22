@@ -66,7 +66,7 @@ const KIND: Record<string, [string, string]> = {
   renewal: ['renewal', 'renewals'], enhance: ['AI enhance', 'AI enhances'], coupon: ['code redeemed', 'codes redeemed'],
 }
 
-export function UsageReport({ events, email }: { events?: PhotoEvent[]; email?: string }) {
+export function UsageReport({ events }: { events?: PhotoEvent[] }) {
   const usage = useUsage()
   const breakdown = useUsageBreakdown()
   const purchases = usePurchases()
@@ -138,12 +138,12 @@ export function UsageReport({ events, email }: { events?: PhotoEvent[]; email?: 
               <div className="min-w-0 flex-1">
                 {!r ? <>
                   <div className="font-bold">Every event with its photo count, limit and status, as a spreadsheet.</div>
-                  <div className="text-ink-3">Use the button at the top. We also email it{email ? ` to ${email}` : ''}.</div>
+                  <div className="text-ink-3">Use the button at the top.</div>
                 </> : r.status === 'processing' ? <>
                   <div className="font-bold">We’re preparing your report.</div>
                   <div className="text-ink-3">Requested {fmt.fullDateTime(r.requestedAt)}. This page updates when it’s ready.</div>
                 </> : <>
-                  <div className="font-bold text-ok">Report ready{email ? ` and emailed to ${email}` : ''}.</div>
+                  <div className="font-bold text-ok">Report ready.</div>
                   <div className="text-ink-3">Requested {fmt.fullDateTime(r.requestedAt)}{r.readyAt ? ` · ready ${fmt.fullDateTime(r.readyAt)}` : ''}</div>
                 </>}
               </div>

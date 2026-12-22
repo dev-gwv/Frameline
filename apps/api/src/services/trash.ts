@@ -2,6 +2,7 @@ import { and, inArray, isNotNull, lt, type SQL } from 'drizzle-orm'
 import { TRASH_DAYS } from '@frameline/shared'
 import type { Env } from '../env'
 import { getDb, schema } from '../db/client'
+import { webCopyKey } from '../db/mappers'
 import { recountStatements } from './events'
 import { vectorIndex } from './vectors'
 
@@ -9,7 +10,8 @@ const chunk = <T,>(xs: T[], n = 80): T[][] => Array.from({ length: Math.ceil(xs.
 
 /**
  * Deletes photo rows for good, then their R2 files (only objects no remaining photo points at: copies share files)
- * and face vectors. Returns the events touched (for recounts).
+ * with the renditions next to them) and face vectors. At most 5,000 at a time: call again until it returns none.
+ * Returns the events touched (for recounts).
  */
 export async function hardDeletePhotos(env: Env, where: SQL): Promise<Set<string>> {
   const db = getDb(env.DB)
@@ -25,7 +27,10 @@ export async function hardDeletePhotos(env: Env, where: SQL): Promise<Set<string
   const keys = [...new Set(doomed.flatMap((d) => (d.key ? [d.key] : [])))]
   const stillUsed = new Set<string>()
   for (const part of chunk(keys)) for (const r of await db.select({ k: p.r2Key }).from(p).where(inArray(p.r2Key, part))) if (r.k) stillUsed.add(r.k)
-  for (const part of chunk(keys.filter((k) => !stillUsed.has(k)), 1000)) if (part.length) await env.MEDIA.delete(part)
+  // R2 deletes at most 1,000 keys a call; each photo has up to three files.
+  for (const part of chunk(keys.filter((k) => !stillUsed.has(k)), 300)) {
+    if (part.length) await env.MEDIA.delete(part.flatMap((k) => [k, webCopyKey(k), k.replace(/\/[^/]+$/, '/renditions/3072.jpg')]))
+  }
   const faces = vectorIndex(env)
   if (faces) for (const part of chunk(vectorIds, 1000)) if (part.length) await faces.deleteByIds(part).catch(() => undefined)
   return new Set(doomed.map((d) => d.eventId))
@@ -43,8 +48,10 @@ export async function purgeTrashedItems(env: Env, now = Date.now()): Promise<{ p
   const events = new Set<string>()
   let photos = 0
   for (const part of chunk(oldAlbums.map((x) => x.id))) {
-    const touched = await hardDeletePhotos(env, inArray(schema.photos.albumId, part))
-    touched.forEach((e) => events.add(e))
+    // Until none are left: deleting the album takes its remaining rows with it, and their files would stay for ever.
+    for (let touched = await hardDeletePhotos(env, inArray(schema.photos.albumId, part)); touched.size; touched = await hardDeletePhotos(env, inArray(schema.photos.albumId, part))) {
+      touched.forEach((e) => events.add(e))
+    }
     await db.delete(a).where(inArray(a.id, part)).run()
   }
   const p = schema.photos

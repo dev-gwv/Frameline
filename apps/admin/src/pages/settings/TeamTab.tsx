@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CalendarCheck, LogOut, MoreHorizontal, Plus, Trash2, UserCog } from 'lucide-react'
 import { ApiError, fmt, PLANS, type ID, type PhotoEvent, type TeamMember } from '@frameline/shared'
-import { Avatar, Button, Card, Chip, cn, ConfirmDialog, EmptyState, Field, Input, Menu, Modal, RadioCardGroup, Skeleton, useToast } from '@frameline/ui'
+import { Avatar, Button, Card, Chip, cn, ConfirmDialog, EmptyState, Field, Input, Menu, Modal, RadioCardGroup, Skeleton } from '@frameline/ui'
 import { errorMessage, useApi, useServerFeatures } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { useAction, useEvents, useTeam, useUsage } from '../../lib/queries'
@@ -24,13 +24,9 @@ function explain(err: unknown): never {
   throw err
 }
 
-/** Removals wait for the Undo toast to time out before they reach the API (kept outside React so leaving the page doesn't cancel them). */
-const pendingRemovals = new Map<ID, ReturnType<typeof setTimeout>>()
-const UNDO_MS = 6000
-
 export function TeamTab() {
   const api = useApi()
-  const toast = useToast()
+
   const navigate = useNavigate()
   const { user, signOut } = useAuth()
   const team = useTeam()
@@ -39,13 +35,13 @@ export function TeamTab() {
   const [params, set] = useParamState()
   // No email set up (server switch): invites are saved, nothing is sent; they join by signing in with that email.
   const { email: emailOn } = useServerFeatures()
-  const [hidden, setHidden] = useState<ID[]>([])
+
   const [picking, setPicking] = useState<TeamMember | null>(null)
   const [leaving, setLeaving] = useState<TeamMember | null>(null)
+  const [removing, setRemoving] = useState<TeamMember | null>(null)
 
   const plan = PLANS.find((p) => p.id === usage.data?.planId)
-  const all = team.data ?? []
-  const members = all.filter((m) => !hidden.includes(m.id))
+  const members = team.data ?? []
   const seats = plan?.seats ?? 0
   const full = !!plan && !!team.data && members.length >= seats
   const inviteOpen = params.get('invite') === '1'
@@ -57,21 +53,9 @@ export function TeamTab() {
   })
   const leave = useAction((m: TeamMember) => api.removeMember(m.id).catch(explain), { error: 'You’re still on the team', onSuccess: async () => { await signOut(); navigate('/login', { replace: true }) } })
 
-  const remove = (m: TeamMember) => {
-    setHidden((h) => [...h, m.id])
-    const t = setTimeout(async () => {
-      pendingRemovals.delete(m.id)
-      try { await api.removeMember(m.id) } catch (err) {
-        setHidden((h) => h.filter((x) => x !== m.id))
-        toast.error(`${m.name} wasn’t removed`, err instanceof ApiError && err.code === 'last_owner' ? 'Your studio needs at least one owner. Make someone else an Owner first.' : errorMessage(err))
-      }
-    }, UNDO_MS)
-    pendingRemovals.set(m.id, t)
-    toast.undo(`${m.name} removed from the team`, () => {
-      clearTimeout(pendingRemovals.get(m.id)); pendingRemovals.delete(m.id)
-      setHidden((h) => h.filter((x) => x !== m.id))
-    }, 'They lose access right away. Their photos stay in your events.')
-  }
+  const remove = useAction((m: TeamMember) => api.removeMember(m.id).catch(explain), {
+    success: (_, m) => `${m.name} removed from the team`, error: 'Not removed', onSuccess: () => { void team.refetch() },
+  })
 
   return (
     <div>
@@ -108,7 +92,7 @@ export function TeamTab() {
                       'separator' as const,
                       you
                         ? { label: 'Leave the team', icon: <LogOut size={15} />, danger: true, onSelect: () => setLeaving(m) }
-                        : { label: 'Remove from team', icon: <Trash2 size={15} />, danger: true, onSelect: () => remove(m) },
+                        : { label: 'Remove from team', icon: <Trash2 size={15} />, danger: true, onSelect: () => setRemoving(m) },
                     ]} />
                 </li>
               )
@@ -117,8 +101,10 @@ export function TeamTab() {
         )}
       </Card>
 
-      <InviteModal open={inviteOpen} onOpenChange={(v) => set({ invite: v ? '1' : undefined })} events={events.data ?? []} members={all} full={full} seats={seats} />
+      <InviteModal open={inviteOpen} onOpenChange={(v) => set({ invite: v ? '1' : undefined })} events={events.data ?? []} members={members} full={full} seats={seats} />
       <EventsModal member={picking} events={events.data ?? []} onClose={() => setPicking(null)} onSave={(ids) => picking && update.mutate({ m: picking, eventIds: ids })} />
+      <ConfirmDialog open={!!removing} onOpenChange={(v) => !v && setRemoving(null)} title={`Remove ${removing?.name ?? ''} from the team?`} confirmLabel="Remove" danger
+        body="They lose access straight away. Their photos stay in your events, and you can invite them again." onConfirm={() => removing && remove.mutateAsync(removing)} />
       <ConfirmDialog open={!!leaving} onOpenChange={(v) => !v && setLeaving(null)} title="Leave this studio?" confirmLabel="Leave the team"
         body="You lose access to its events straight away. An owner can invite you again." onConfirm={() => leaving && leave.mutateAsync(leaving)} />
     </div>

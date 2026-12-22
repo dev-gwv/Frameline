@@ -11,6 +11,7 @@ import type {
   AccessRequest, EventStats, HandleCheck, NotifyRequest, PayoutCheck, StudioStats,
 } from './types'
 import type { SeedState } from './seed'
+import { decodeGuestLink } from './links'
 
 /**
  * HTTP implementation of `FramelineApi` against apps/api (`/v1`).
@@ -193,10 +194,12 @@ export function memoryGuestTokenStore(): GuestTokenStore {
 /** Web helper: guest tokens in localStorage under `${prefix}.${SHORTID}`. */
 export function storageGuestTokenStore(prefix = 'frameline.guest', storage?: StorageLike): GuestTokenStore {
   const s = (): StorageLike | undefined => storage ?? (globalThis as unknown as { localStorage?: StorageLike }).localStorage
+  // Storage blocked or full (some in-app browsers): kept for this page, or the right PIN would open nothing.
+  const kept = new Map<string, string>()
   return {
-    get: (k) => { try { return s()?.getItem(`${prefix}.${k}`) ?? null } catch { return null } },
-    set: (k, v) => { try { s()?.setItem(`${prefix}.${k}`, v) } catch { /* storage unavailable */ } },
-    clear: (k) => { try { s()?.removeItem(`${prefix}.${k}`) } catch { /* storage unavailable */ } },
+    get: (k) => { try { return kept.get(k) ?? s()?.getItem(`${prefix}.${k}`) ?? null } catch { return null } },
+    set: (k, v) => { kept.delete(k); try { const st = s(); if (st) st.setItem(`${prefix}.${k}`, v); else kept.set(k, v) } catch { kept.set(k, v) } },
+    clear: (k) => { kept.delete(k); try { s()?.removeItem(`${prefix}.${k}`) } catch { /* storage unavailable */ } },
   }
 }
 
@@ -300,13 +303,24 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
     await tokens.set({ accessToken: t.accessToken, refreshToken: t.refreshToken, expiresAt: Date.now() + t.expiresIn * 1000 })
   }
 
+  /** Tabs share one session, and a refresh token works once: two tabs refreshing together signed the person out. */
+  function oneTabAtATime<T>(fn: () => Promise<T>): Promise<T> {
+    const locks = (globalThis as { navigator?: { locks?: { request(name: string, cb: () => Promise<T>): Promise<T> } } }).navigator?.locks
+    return locks ? locks.request(`frameline.refresh.${base}`, fn) : fn()
+  }
+
   /** Single-flight refresh: concurrent 401s share one /auth/refresh call (reuse would revoke the session). */
   function refreshOnce(): Promise<boolean> {
     if (!refreshing) {
       refreshing = (async () => {
         try {
+          const seen = (await tokens.get())?.refreshToken
+          if (!seen) return false
+          return await oneTabAtATime(async () => {
           const current = await tokens.get()
           if (!current?.refreshToken) return false
+          // Another tab refreshed while this one waited: its tokens are ours too.
+          if (current.refreshToken !== seen) return true
           const res = await fetchImpl(`${base}/v1/auth/refresh`, {
             method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
             body: JSON.stringify({ refreshToken: current.refreshToken }),
@@ -314,6 +328,7 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
           if (res.ok) { await saveTokens((await res.json()) as AuthTokensResponse); return true }
           if (res.status === 401 || res.status === 403) await tokens.clear()
           return false
+          })
         } catch {
           return false
         } finally {
@@ -386,6 +401,8 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
       if (res.status === 401 && auth && !refreshed) {
         refreshed = true
         if (await refreshOnce()) continue
+        // Still holding tokens: the refresh couldn't be made (offline, a server restart), not refused. Stay signed in.
+        if ((await tokens.get())?.refreshToken) throw new ApiError({ status: 0, code: 'network_error', detail: 'Could not reach Frameline. Check your connection and try again.' })
         const e = await ApiError.fromResponse(res)
         await tokens.clear()
         options.onUnauthorized?.()
@@ -402,9 +419,13 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
       }
       if (!res.ok) {
         const err = await ApiError.fromResponse(res)
-        if (guestKey && (err.code === 'guest_token_expired' || err.code === 'invalid_guest_token')) guestTokens.clear(guestKey)
+        // The first try is still being worked on (its answer was lost on the way): wait for it.
+        if (err.code === 'idempotency_in_progress' && idemKey && attempt < maxRetries + 3) { await sleep(1500 + backoff(attempt++)); continue }
+        // An expired token stays: it opens nothing, but the next PIN or sign-up then knows the same guest is back.
+        if (guestKey && err.code === 'invalid_guest_token') guestTokens.clear(guestKey)
         throw err
       }
+      if (auth && method !== 'GET') changedHere()
       if (res.status === 204 || res.headers.get('content-length') === '0') return undefined as T
       const text = await res.text()
       // Media paths come back relative to the API ("/v1/media/…"); make them absolute so
@@ -505,6 +526,9 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
     files: { photoId: string; filename: string; key: string | null; parts: { partNumber: number; url: string }[]; driveUploadUrl?: string }[]
   }
 
+  /** Browsers don't know some photo types (HEIC on Windows says nothing), so the name decides. */
+  const imageType = (name: string) => ({ heic: 'image/heic', heif: 'image/heif', png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif', tif: 'image/tiff', tiff: 'image/tiff' })[name.split('.').pop()!.toLowerCase()] ?? 'image/jpeg'
+
   interface UploadTarget { start: string; complete: (uploadId: string) => string; guest?: string }
 
   async function uploadBatch(eventId: string, albumId: string, files: HttpUploadFile[], opts: UploadOptions, target?: UploadTarget): Promise<Photo[]> {
@@ -516,7 +540,7 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
       body: {
         albumId, quality, source: opts.source, uploadedBy: opts.uploadedBy, watermark: opts.watermark, fast: opts.fast,
         files: files.map((f, i) => ({
-          filename: f.filename, size: blobs[i]?.size ?? f.size, contentType: f.contentType ?? (blobs[i]?.type || 'image/jpeg'),
+          filename: f.filename, size: blobs[i]?.size ?? f.size, contentType: f.contentType || blobs[i]?.type || imageType(f.filename),
           width: f.width, height: f.height, capturedAt: f.capturedAt,
           ...(blobs[i] ? {} : f.url && /^https?:/i.test(f.url) ? { url: f.url } : { external: true }),
         })),
@@ -589,6 +613,14 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
     for (const l of [...listeners]) { try { l(topic) } catch { /* listener errors must not break the stream */ } }
   }
 
+  /** Live updates normally say what changed. While they are down, a change made here still has to show here. */
+  let live = false
+  let changedTimer: ReturnType<typeof setTimeout> | null = null
+  function changedHere() {
+    if (live || !listeners.size || changedTimer) return
+    changedTimer = setTimeout(() => { changedTimer = null; if (!live) ALL_TOPICS.forEach(notify) }, 400)
+  }
+
   function scheduleReconnect() {
     if (!listeners.size || reconnectTimer) return
     const delay = Math.min(30_000, 1000 * 2 ** reconnectAttempt++) * (0.5 + Math.random())
@@ -605,6 +637,7 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
     socket = ws
     ws.addEventListener('open', () => {
       reconnectAttempt = 0
+      live = true
       // After a reconnect we may have missed changes: ask every screen to refetch.
       if (hadConnection) ALL_TOPICS.forEach(notify)
       hadConnection = true
@@ -619,6 +652,7 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
     })
     ws.addEventListener('close', () => {
       if (detached.has(ws)) return
+      live = false
       if (pingTimer) clearInterval(pingTimer)
       pingTimer = null
       if (socket === ws) socket = null
@@ -635,6 +669,7 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
     if (pingTimer) clearInterval(pingTimer)
     pingTimer = null
     const ws = socket
+    live = false
     socket = null
     hadConnection = false
     if (ws) { detached.add(ws); try { ws.close(1000, 'unsubscribed') } catch { /* already closed */ } }
@@ -745,6 +780,7 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
     // ── Google Drive ────────────────────────────────────────────────────────
     getDrive: () => get<DriveStatus>('/v1/drive'),
     connectDrive: () => request<{ authorizationUrl: string }>('POST', '/v1/drive/connect'),
+    finishDriveConnect: (code, state) => request<DriveStatus>('POST', '/v1/drive/finish', { body: { code, state } }),
     updateDrive: (patch) => request<DriveStatus>('PATCH', '/v1/drive', { body: { defaultForNewEvents: patch.defaultForNewEvents } }),
     disconnectDrive: () => request<void>('DELETE', '/v1/drive'),
     getDrivePicker: () => get<DrivePickerConfig>('/v1/drive/picker'),
@@ -827,7 +863,7 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
         const pageSize = Math.min(200, want !== undefined ? Math.max(1, want - items.length) : 200)
         const page = await request<Page<Photo> & { total: number }>('GET', `/v1/public/events/${enc(shortId)}/photos`, {
           guest: key,
-          query: { albumId: q.albumId, personId: q.personId, sort: q.sort, highlights: q.highlights ? 'true' : undefined, limit: pageSize, ...(cursor ? { cursor } : { offset: q.offset }) },
+          query: { albumId: q.albumId, personId: q.personId, ids: q.ids?.join(','), sort: q.sort, highlights: q.highlights ? 'true' : undefined, limit: pageSize, ...(cursor ? { cursor } : { offset: q.offset }) },
         })
         total = page.total
         items.push(...page.items)
@@ -849,7 +885,7 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
     getStudioProfile: (followCode) => request<StudioProfile>('GET', `/v1/public/studios/${enc(followCode)}`, { auth: false }),
     followStudio: (followCode) => request<{ followers: number }>('POST', `/v1/public/studios/${enc(followCode)}/follow`, { guest: lastGallery ?? '' }),
     async resolveGuestLink(code) {
-      const r = await request<ResolvedGuestLink>('GET', `/v1/public/links/${enc(code)}`, { auth: false })
+      const r = await request<ResolvedGuestLink>('GET', `/v1/public/links/${enc(code)}`, { guest: decodeGuestLink(code)?.e ?? lastGallery ?? '' })
       if (r.session) rememberSession(r.session)
       return r
     },

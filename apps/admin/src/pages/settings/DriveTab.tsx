@@ -10,6 +10,9 @@ import { embedded } from '../../lib/embed'
 import { useAction, useDrive, useEvents } from '../../lib/queries'
 import { SectionTitle } from './SideList'
 
+/** Google's codes work once, and React may run an effect twice: each is finished once per page load. */
+const finished = new Set<string>()
+
 /** Why Google sent the studio back without connecting (GET /v1/drive/callback → ?drive_error=…). */
 const CONNECT_ERRORS: Record<string, string> = {
   cancelled: 'You closed Google’s window before allowing access. Nothing was connected.',
@@ -34,6 +37,21 @@ export function DriveTab() {
   const navigate = useNavigate()
   const [confirmOff, setConfirmOff] = useState(false)
   const [connecting, setConnecting] = useState(false)
+
+  // Back from Google with its answer: finish connecting, signed in as the owner who started it.
+  const code = params.get('drive_code')
+  const state = params.get('drive_state')
+  useEffect(() => {
+    if (!code || !state || finished.has(state)) return
+    finished.add(state)
+    setConnecting(true)
+    // Out of the address (and the history) at once: it is a one-time code.
+    setParams((p) => { p.delete('drive_code'); p.delete('drive_state'); return p }, { replace: true })
+    api.finishDriveConnect(code, state).then(
+      () => { void drive.refetch(); setParams({ drive: 'connected' }, { replace: true }) },
+      (e) => { takeDriveReturn(); toast.error('Google Drive isn’t connected', errorMessage(e)) },
+    ).finally(() => setConnecting(false))
+  }, [code, state, api, drive, setParams, toast])
 
   // Back from Google: say what happened once, then tidy the address.
   useEffect(() => {

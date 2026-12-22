@@ -95,6 +95,11 @@ export const withSelling = <T extends { to: string | null }>(items: T[], payment
   payments ? items : items.filter((it) => !it.to?.startsWith('/sell'))
 
 /** The Google Drive page only while the server has Drive set up (server switch `drive`). */
+/** Uploaders can only upload: the pages they can't use only answered with errors. */
+const UPLOADER_PAGES = ['/', '/events', '/settings/security', '/support']
+export const forRole = <T extends { to: string | null }>(items: T[], role?: 'owner' | 'editor' | 'uploader'): T[] =>
+  role === 'uploader' ? items.filter((it) => it.to === null || UPLOADER_PAGES.includes(it.to)) : items
+
 export const withDrive = <T extends { to: string | null }>(items: T[], drive: boolean): T[] =>
   drive ? items : items.filter((it) => it.to !== '/settings/drive')
 

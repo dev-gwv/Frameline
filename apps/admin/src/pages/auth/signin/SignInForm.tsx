@@ -38,7 +38,7 @@ function describeGoogleError(code: string): string {
   if (code === 'sa_studio_not_set_up') return 'Your studio’s owner needs to open the gallery from Studio AutoPilot once first. After that, everyone on the team can.'
   if (code === 'sa_not_configured') return 'Signing in from Studio AutoPilot isn’t switched on yet. Sign in with your email for now.'
   if (code === 'access_denied') {
-    return 'Google didn’t complete the sign-in. If your Google Cloud OAuth app is still in "Testing" mode, add this Google account under OAuth consent screen → Test users, or switch the app to "In production".'
+    return 'Google sign-in was cancelled. Try again, or use your email instead.'
   }
   return 'Google sign-in didn’t go through. Please try again, or use email instead.'
 }

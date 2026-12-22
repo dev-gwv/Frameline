@@ -87,7 +87,7 @@ export interface Env {
 
 export interface AuthUser { id: string; email: string; name: string; familyId?: string }
 
-export interface GuestClaims { eventId: string; guestId?: string; studioId: string; /** May browse every photo (typed PIN / VIP). */ all?: boolean; /** PIN embedded in a VIP link. */ vp?: boolean }
+export interface GuestClaims { eventId: string; guestId?: string; studioId: string; /** May browse every photo (typed PIN / VIP). */ all?: boolean; /** PIN embedded in a VIP link. */ vp?: boolean; /** The token has run out: it only says who the guest is. */ expired?: boolean }
 
 /** Per-request context variables. */
 export interface Variables {
@@ -120,6 +120,8 @@ export interface ProcessPhotoJob {
   webOnly?: boolean
   /** How many times a `webOnly` job has waited for its web copy to arrive. */
   webWaits?: number
+  /** How many times it was put back because the processor couldn't be reached. */
+  outages?: number
 }
 
 export interface BuildZipJob { kind: 'build-zip'; zipId: string; studioId: string }

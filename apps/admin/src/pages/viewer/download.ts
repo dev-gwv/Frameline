@@ -1,4 +1,5 @@
 import type { Photo } from '@frameline/shared'
+import { API_URL } from '../../lib/api'
 
 function loadImage(src: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
@@ -35,6 +36,8 @@ export async function renderPhoto(photo: Photo, url: string | undefined, opts: {
   ctx.rotate((rot * Math.PI) / 180)
   ctx.translate(-w / 2, -h / 2)
 
+  // The placeholder colours are for sample photos: saved as if they were the picture, the studio delivers a blank.
+  if (!img && (url || photo.url || API_URL)) throw new Error('The photo file didn’t load. Check your connection and try again.')
   if (img) {
     ctx.drawImage(img, 0, 0, w, h)
   } else {

@@ -2,7 +2,7 @@ import { SELF, env } from 'cloudflare:test'
 import { describe, expect, it, vi } from 'vitest'
 import { matchFaces } from '../src/services/faces'
 import { seal } from '../src/lib/seal'
-import { BASE, call, expectProblem, freshIp, SEED } from './helpers'
+import { addPhoto, BASE, call, expectProblem, freshIp, SEED } from './helpers'
 
 /**
  * Studio AutoPilot opening Frameline as its gallery add-on: sign-in from a single-use token, and one gallery
@@ -162,6 +162,9 @@ describe('a project\'s gallery', () => {
     // A ZIP can't carry the studio watermark: watermarked galleries save photos one by one in the gallery.
     expectProblem(await r('/zips', { email: 'guest@example.com' }, guestToken), 409, 'watermark_required')
     await env.DB.prepare(`UPDATE events SET settings = json_set(settings, '$.watermarkOff', json('true')) WHERE id = ?`).bind(made.json.eventId).run()
+    // The event says it has a photo but no photo is there: nothing to email.
+    expectProblem(await r('/zips', { email: 'guest@example.com' }, guestToken), 409, 'zip_empty')
+    await addPhoto(made.json.eventId)
     const zip = await r('/zips', { email: 'guest@example.com' }, guestToken)
     expect(zip.status).toBe(202)
   })

@@ -4,7 +4,7 @@ import { ChevronRight, Download, ScanFace, X } from 'lucide-react'
 import { Button, Field, Input, LogoMark, Tip } from '@frameline/ui'
 import { fmt, toneCss } from '@frameline/shared'
 import { useApi, useServerFeatures } from '../lib/api'
-import { guest, useGuest } from '../lib/guest'
+import { forgetGallery, useGuest } from '../lib/guest'
 import { friendlyError, isNotFound } from '../lib/errors'
 import { isStandalone, promptInstall, useCanInstall } from '../lib/pwa'
 import { CodeForm } from '../components/common'
@@ -71,7 +71,7 @@ export function Landing() {
                   </Link>
                   <Tip label="Remove from this list">
                     <button type="button" aria-label={`Remove ${r.name} from this list`} className="mr-1 grid size-11 place-items-center rounded-full text-ink-3 hover:bg-sunk hover:text-ink"
-                      onClick={() => guest.update((s) => ({ ...s, recent: s.recent.filter((x) => x.shortId !== r.shortId) }))}><X size={16} /></button>
+                      onClick={() => forgetGallery(r.shortId)}><X size={16} /></button>
                   </Tip>
                 </li>
               ))}

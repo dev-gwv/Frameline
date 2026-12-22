@@ -57,6 +57,14 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
 - **Smart App Control** on the owner's PC (since 19 Oct 2026) blocks `git.exe`; node works. If git fails with "An
   Application Control policy has blocked this file", the owner has to switch Smart App Control off (Windows
   Security → App & browser control) or git must run elsewhere.
+- **Limits (22 Dec audit)**: uploads have their own limit (900/min per user), apart from the 120/min write limit. PIN
+  tries count per device + network; IPv6 addresses count as their /64 (`clientNet`). Emails to one address are
+  limited (`services/mail-limits.ts`). Single-use tokens are spent in the rate-limiter Durable Object, not KV.
+- **An expired guest token still says who the guest is** (`GuestClaims.expired`): it opens nothing on a PIN gallery,
+  but the next PIN or sign-up keeps the same guest. Clients keep it; only `invalid_guest_token` clears it.
+- **D1 lists**: use `inIds()` (`lib/sql.ts`, json_each), never `inArray` with a list a user can grow (100-parameter
+  limit). Change one setting with `jsonSet`, so two people saving at once don't undo each other.
+- **Copies of a photo** (`copied_from`) always point at the first original (migration 0019); hiding hides them too.
 - **Both GitHub repos are public** (checked 17 Oct: dev-gwv/Frameline and dev-gwv/platform). No secret is in code or
   history; keep it that way: every key is a Cloudflare secret (`wrangler secret put NAME --env production`),
   never a file. The owner was asked to make both private.
@@ -141,7 +149,8 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   `DRIVE_TOKEN_KEY`: it decrypts every studio's stored Drive token (changing it disconnects them all).
 
 - **Scope `drive.file` only**, never `drive`/`drive.readonly` (restricted: yearly CASA audit). Connect is its own
-  consent (`POST /v1/drive/connect`, owner), never at sign-in. One `drive_connections` row per studio; the refresh
+  consent (`POST /v1/drive/connect`, owner), never at sign-in; Google's answer comes back to the studio site, which
+  finishes it signed in (`POST /v1/drive/finish`), so a link from someone else can't connect their Drive. One `drive_connections` row per studio; the refresh
   token is AES-GCM sealed with `DRIVE_TOKEN_KEY` (`lib/seal.ts`); access tokens cached in KV `drive:at:<studio>`.
   Google refusing the token marks the row `revoked` (UI asks to reconnect). `services/drive.ts`.
 - **Import**: Google Picker in the admin → `POST /v1/drive/expand` (folder contents; Google may refuse to list a
@@ -181,7 +190,9 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   (not automatic: CI doesn't deploy it). Image is 3.3 GB (worth slimming).
 - Load limits: the photo queue has `max_concurrency: 2`; the processor's `Limiter` runs 2 photos at once with 20
   waiting (`PROCESSOR_MAX_JOBS`, `PROCESSOR_MAX_WAITING`), then answers 503 `{"error":"busy"}`; the API re-queues a
-  busy photo as a fresh message (never spends its retries); other 503s count as an outage. 2-minute timeout per photo.
+  busy photo as a fresh message (never spends its retries); other 503s count as an outage
+  and are queued again (up to 100 times), and the cron picks up photos left waiting. HEIC is read with `heic-decode`
+  and pictures over 120 MP are refused (`src/image.ts`). 2-minute timeout per photo.
 - Measured 4 Nov: 2.5–2.9 CPU-s per 24 MP photo (i3-12100). On the VPS six 12 MP photos took 8.4 s together
   (~2,500/hour at 12 MP, ~1,300–1,800/hour expected at 24 MP), ~1.4–1.6 cores busy, ~550–630 MB RAM, idle ~100 MB.
   A crowd photo found 21 faces.
@@ -270,9 +281,9 @@ and "QA Test Enquiry project" (Drive off, empty). Screenshots: `docs/demo/studio
 - 24 Oct 2026: launch review (security, API, both apps). Fixed: guests could fetch every original unwatermarked,
   PIN lock could be raced, past-dated galleries opened expired, 10k event cap, ZIPs cut at 4 GB, email-less
   failures, unbounded guest uploads/SVG, studio "guest" quota bypass, app/selfie/WhatsApp copy. Still open (not
-  asked yet): `_headers` CSP on both Pages sites, thumbnails smaller than 2048 px for grids, index on
-  `photos.copied_from`, guest Terms link + consent line, KYC files served by URL, help `expiry` guide
-  (renewal links), latent Razorpay international-order confirm check (before payments go live).
+  asked yet): script-src CSP on both Pages sites, thumbnails smaller than 2048 px for grids, index on
+  `photos.copied_from`, guest Terms link + consent line. (KYC links, the `expiry` guide and the Razorpay check were
+  fixed 17 Nov.)
 - 27–28 Oct 2026: Camtom audit (camtom.in keeps photos in the studio's own Drive; face matching on its own Google
   Cloud servers, not Google Photos), then Google Drive import + originals in Drive (migration 0016), off until the
   owner's Google setup. Note: `node_modules` links pointed at the old `E:\BuildOurs\Kamero-Clone` path; fixed with
@@ -289,10 +300,21 @@ and "QA Test Enquiry project" (Drive off, empty). Screenshots: `docs/demo/studio
   account, `PATCH /v1/me`); photo sizes invented as 6000 × 4000 while no processor runs (now read from the file,
   `imageSize`); share message offered an app that doesn't exist; "Add photos" packs offered while payments are
   off; trial date shown after it passed; Drive button overflowed the event header on phones. Still open: no
-  personal profile photo (users have none in the DB); Home's "Watch" videos are YouTube searches, not real videos.
+  personal profile photo (users have none in the DB).
   Second pass the same day (live, with test data): approved guest photos never showed in the gallery while review
   was on (now the server counts only visible ones in Guest uploads); host and team invites said "Invite sent"
   with email off; "Buyers" event type and support "Phone app / Desktop uploader" offered things that don't exist;
   studio page preview ignored the logo and said nothing when every event has a PIN. Checked working: guest PIN,
   sign-up, browse, favourite, download, Download all, guest upload + review, albums, move, trash/restore, QR,
   reports. The support assistant hands everything to a person (no `SUPPORT_AI_API_KEY` yet).
+- 22 Dec 2026, full audit (API, gallery, studio app, processor, dependencies), then fixes. Security: Drive connect and
+  Google sign-in states bound to the browser that started them, PIN guessing and mail flooding limited, CSV formulas
+  neutralised, uploaders see no billing, tickets or other pages. Data loss: expired guests came back as strangers,
+  one bad file stopped a whole upload, same-named files from two cameras were skipped (now name + size), a failed
+  download saved a coloured blank, photos stuck "processing" after an outage, phone HEIC failed. New: people in
+  several studios switch between them in the account menu (`X-Studio-Id`, `chosenStudio`; Studio AutoPilot's link
+  opens its own studio); "Every guest signs up first" is the true name of access `registered` (nobody approves).
+  A gallery without a PIN no longer asks for one on Download all. Left for later: sign-in links from someone else can
+  still sign a person in to that someone's studio (Google/SSO hand-over in the URL); one queue for photos and ZIPs;
+  a sweep of orphan rendition files in R2; recount `photosUsed` when the team grants a plan; team invites reveal
+  whether an account exists. Processor changes need the VPS rebuild command above.

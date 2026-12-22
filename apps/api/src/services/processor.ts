@@ -58,10 +58,21 @@ export class ProcessorBusy extends Error {
   constructor(readonly retryAfterSec: number) { super('processor busy') }
 }
 
+/** The processor can't be reached (down, restarting, a proxy error): nothing is known about the photo itself. */
+export class ProcessorDown extends Error {}
+
+/** How long an outage is waited out: about a day of re-queues, up to 15 minutes apart. */
+const MAX_OUTAGES = 100
+
 export class HttpProcessor implements PhotoProcessor {
   readonly name = 'http'
   constructor(private url: string, private token?: string, private bucket?: string) {}
   async process(job: ProcessPhotoJob): Promise<ProcessResult> {
+    const down = (e: unknown) => {
+      // A photo that takes too long is about the photo; a refused connection isn't.
+      if (e instanceof Error && e.name === 'TimeoutError') throw e
+      throw new ProcessorDown(String(e))
+    }
     const res = await fetch(`${this.url.replace(/\/$/, '')}/process`, {
       method: 'POST',
       // A 24 MP photo takes seconds; a processor that hangs must not hold the queue consumer for 15 minutes.
@@ -69,14 +80,15 @@ export class HttpProcessor implements PhotoProcessor {
       headers: { 'Content-Type': 'application/json', ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}) },
       // A web copy (original in Drive) is only scanned for faces: no renditions are made from it.
       body: JSON.stringify({ ...job, ...(job.webOnly ? { reindex: true } : {}), bucket: this.bucket }),
-    })
+    }).catch(down)
     // 422 = the file itself is the problem (HEIC it can't decode, a video, a corrupt upload, no key).
     if (res.status === 422) throw new ProcessingRejected(`processor rejected the file: ${await res.text().catch(() => '')}`.slice(0, 500))
     // 503 `busy`: at capacity (apps/processor/src/limiter.ts), not the photo's fault, so it goes back in the queue.
-    // Any other 503 (the proxy in front of a processor that is down) is an outage and counts as an attempt.
-    if (res.status === 503) {
+    // A 5xx that isn't the processor's own words (the proxy in front of one that is down) is an outage.
+    if (res.status >= 500) {
       const body = (await res.clone().json().catch(() => null)) as { error?: string } | null
-      if (body?.error === 'busy') throw new ProcessorBusy(Number(res.headers.get('retry-after')) || 30)
+      if (res.status === 503 && body?.error === 'busy') throw new ProcessorBusy(Number(res.headers.get('retry-after')) || 30)
+      if (!body?.error) throw new ProcessorDown(`processor responded ${res.status}`)
     }
     if (!res.ok) throw new Error(`processor responded ${res.status}`)
     // A full run (not a face re-index) writes …/renditions/2048.jpg and 3072.jpg next to the original.
@@ -210,9 +222,17 @@ export async function handlePhotoQueue(batch: MessageBatch<PhotoJob>, env: Env):
   async function handle(msg: Message<PhotoJob>) {
     const job = msg.body
     try {
-      if (job.kind === 'build-zip') { await buildZip(env, job); msg.ack(); return }
+      if (job.kind === 'build-zip') {
+        try { await buildZip(env, job) } catch (e) {
+          if (msg.attempts < MAX_PROCESS_ATTEMPTS) throw e
+          console.error(JSON.stringify({ level: 'error', msg: 'zip email failed', zipId: job.zipId, error: String(e) }))
+          await getDb(env.DB).update(schema.zipRequests).set({ status: 'failed' }).where(eq(schema.zipRequests.id, job.zipId)).run()
+        }
+        msg.ack()
+        return
+      }
       if (job.kind === 'drive-import') {
-        try { await runDriveImport(env, job) } catch (e) {
+        try { await runDriveImport(env, job, msg.attempts) } catch (e) {
           if (e instanceof DriveRevoked) { await failImport(env, job.importId, 'Google Drive was disconnected'); msg.ack(); return }
           throw e
         }
@@ -237,6 +257,14 @@ export async function handlePhotoQueue(batch: MessageBatch<PhotoJob>, env: Env):
       if (e instanceof ProcessorBusy && job.kind === 'process-photo') {
         // Re-queued as a fresh message so a busy processor never uses up the photo's retries (max_retries).
         await env.PHOTO_QUEUE.send(job, { delaySeconds: Math.min(300, Math.max(10, e.retryAfterSec)) })
+        msg.ack()
+        return
+      }
+      // An outage says nothing about the photo: it waits for the processor to come back instead of being marked failed.
+      if (e instanceof ProcessorDown && job.kind === 'process-photo' && (job.outages ?? 0) < MAX_OUTAGES) {
+        const outages = (job.outages ?? 0) + 1
+        await env.PHOTO_QUEUE.send({ ...job, outages }, { delaySeconds: Math.min(900, 30 * 2 ** Math.min(outages, 5)) })
+        console.error(JSON.stringify({ level: 'error', msg: 'processor down', photoId: job.photoId, outages, error: String(e) }))
         msg.ack()
         return
       }
@@ -284,13 +312,10 @@ export async function buildZip(env: Env, job: BuildZipJob): Promise<void> {
   const [z] = await db.select().from(schema.zipRequests).where(eq(schema.zipRequests.id, job.zipId)).limit(1)
   if (!z || z.status === 'ready') return
   const url = `${(env.API_PUBLIC_URL ?? '').replace(/\/$/, '')}/v1/public/zips/${z.id}/download`
-  await db.update(schema.zipRequests).set({ status: 'ready', readyAt: new Date().toISOString(), url }).where(eq(schema.zipRequests.id, z.id)).run()
+
   const [ev] = await db.select().from(schema.events).where(eq(schema.events.id, z.eventId)).limit(1)
   const photos = await zipPhotos(db, z)
-  // One download_events row per photo the ZIP covers.
-  for (const part of chunk(photos)) {
-    await logDownloadsBatch(db, part.map((ph) => ({ studioId: z.studioId, eventId: z.eventId, photoId: ph.id, filename: ph.filename, guestId: z.guestId, kind: 'zip' as const })))
-  }
+
   // A big request comes in parts (services/zips.ts); the email links each one.
   const parts = ev ? zipParts(photos, (r) => zipFileSize(z, ev, r)) : []
   const links = parts.length > 1
@@ -300,7 +325,14 @@ export async function buildZip(env: Env, job: BuildZipJob): Promise<void> {
     to: z.email,
     subject: `Your photos from ${ev?.name ?? 'Frameline'} are ready`,
     text: `${photos.length} photos are ready to download.\n\n${links}\n\nThe links work for 7 days.`,
-  }).catch((e) => console.error(JSON.stringify({ level: 'error', msg: 'zip email failed', error: String(e) })))
+  })
+  // Ready only once the email has gone (a failed send is tried again by the queue): it is the only way the link arrives.
+  await db.update(schema.zipRequests).set({ status: 'ready', readyAt: new Date().toISOString(), url }).where(eq(schema.zipRequests.id, z.id)).run()
+  // One download_events row per photo the ZIP covers. The log is never worth sending the email twice.
+  for (const part of chunk(photos)) {
+    await logDownloadsBatch(db, part.map((ph) => ({ studioId: z.studioId, eventId: z.eventId, photoId: ph.id, filename: ph.filename, guestId: z.guestId, kind: 'zip' as const })))
+      .catch((e) => console.error(JSON.stringify({ level: 'error', msg: 'zip download log failed', error: String(e) })))
+  }
   await publishTopics(env, job.studioId, ['misc']).catch(() => undefined)
 }
 

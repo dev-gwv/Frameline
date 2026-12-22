@@ -5,7 +5,7 @@ import type { DriveStatus } from '@frameline/shared'
 import type { AppEnv } from '../env'
 import { getDb, schema } from '../db/client'
 import { eventOut } from '../db/mappers'
-import { BadRequest } from '../lib/errors'
+import { AppError, BadRequest } from '../lib/errors'
 import { randomToken, toBase64Url } from '../lib/crypto'
 import { nowIso } from '../lib/ids'
 import { IdParam, IdempotencyHeader, NoContent, body, createRouter, json, problems, security } from '../lib/openapi'
@@ -58,7 +58,7 @@ driveRoutes.openapi(createRoute({
 
 driveRoutes.openapi(createRoute({
   method: 'post', path: '/drive/connect', tags: ['Google Drive'], summary: 'Start connecting Google Drive (owner)',
-  description: 'Returns Google’s consent page for the drive.file scope (files the studio picks, and folders Frameline makes). Open it in the browser; Google comes back to /v1/drive/callback, which returns to the admin app’s Settings → Google Drive.',
+  description: 'Returns Google’s consent page for the drive.file scope (files the studio picks, and folders Frameline makes). Open it in the browser; Google comes back to /v1/drive/callback, which hands the answer to the admin app’s Settings → Google Drive; that page finishes with POST /v1/drive/finish.',
   security, middleware: [requireStudio('owner', 'connect Google Drive')] as const,
   responses: { 200: json(z.object({ authorizationUrl: z.string() })), ...problems(401, 403, 501) },
 }), async (c) => {
@@ -82,14 +82,39 @@ driveRoutes.openapi(createRoute({
 driveRoutes.openapi(createRoute({
   method: 'get', path: '/drive/callback', tags: ['Google Drive'], summary: 'Google’s redirect after Drive consent',
   request: { query: z.object({ code: z.string().optional(), state: z.string().optional(), error: z.string().optional(), scope: z.string().optional() }) },
+  description: 'Only carries Google’s answer back to the admin app. The connection is made by POST /v1/drive/finish, signed in as the owner who started it: a consent link sent to someone else must never put their Drive in the sender’s studio.',
   responses: { 302: { description: 'Back to Settings → Google Drive' }, ...problems(400, 501) },
 }), async (c) => {
   assertDriveConfigured(c.env)
+  c.header('Cache-Control', 'no-store')
+  c.header('Referrer-Policy', 'no-referrer')
   const { code, state, error } = c.req.valid('query')
   if (error) return c.redirect(settingsUrl(c, { drive_error: error === 'access_denied' ? 'cancelled' : 'google' }), 302)
   if (!code || !state) throw new BadRequest('Missing code or state.', 'oauth_invalid')
+  return c.redirect(settingsUrl(c, { drive_code: code, drive_state: state }), 302)
+})
+
+/** Why connecting stopped, as the admin app words it (DriveTab CONNECT_ERRORS). */
+const notConnected = (reason: 'expired' | 'google' | 'scope' | 'other_account') =>
+  new AppError(409, `drive_${reason}`, 'Google Drive isn’t connected', {
+    expired: 'That took too long. Connect again.',
+    google: 'Google didn’t finish connecting. Try again in a minute.',
+    scope: 'Google Drive access was unticked on Google’s page. Connect again and leave the Google Drive box ticked.',
+    other_account: 'This was started from another Frameline account. Connect again from here.',
+  }[reason])
+
+driveRoutes.openapi(createRoute({
+  method: 'post', path: '/drive/finish', tags: ['Google Drive'], summary: 'Finish connecting Google Drive (the owner who started it)',
+  description: 'Takes the `code` and `state` Google sent back. 409 `drive_expired`, `drive_scope` (Drive was unticked), `drive_google`, or `drive_other_account` when a different person or studio started it.',
+  security, middleware: [requireStudio('owner', 'connect Google Drive')] as const,
+  request: { body: body(z.object({ code: z.string().min(1).max(2048), state: z.string().min(10).max(200) })) },
+  responses: { 200: json(DriveStatusSchema), ...problems(401, 403, 409, 422, 501) },
+}), async (c) => {
+  assertDriveConfigured(c.env)
+  const { code, state } = c.req.valid('json')
   const stored = await c.env.KV.get<{ verifier: string; studioId: string; userId: string }>(`drive:oauth:${state}`, 'json')
-  if (!stored) return c.redirect(settingsUrl(c, { drive_error: 'expired' }), 302)
+  if (!stored) throw notConnected('expired')
+  if (stored.userId !== userOf(c).id || stored.studioId !== membershipOf(c).studioId) throw notConnected('other_account')
   await c.env.KV.delete(`drive:oauth:${state}`)
   const tokenRes = await fetch(GOOGLE_TOKEN, {
     method: 'POST',
@@ -100,12 +125,12 @@ driveRoutes.openapi(createRoute({
     }),
   })
   const tokens = (await tokenRes.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; scope?: string; expires_in?: number }
-  if (!tokenRes.ok || !tokens.access_token) return c.redirect(settingsUrl(c, { drive_error: 'google' }), 302)
+  if (!tokenRes.ok || !tokens.access_token) throw notConnected('google')
   // Google's consent screen lets people untick Drive: without it there is nothing to connect.
-  if (!tokens.scope?.split(' ').includes(DRIVE_SCOPE)) return c.redirect(settingsUrl(c, { drive_error: 'scope' }), 302)
-  if (!tokens.refresh_token) return c.redirect(settingsUrl(c, { drive_error: 'google' }), 302)
+  if (!tokens.scope?.split(' ').includes(DRIVE_SCOPE)) throw notConnected('scope')
+  if (!tokens.refresh_token) throw notConnected('google')
   const info = (await (await fetch(GOOGLE_USERINFO, { headers: { Authorization: `Bearer ${tokens.access_token}` } })).json().catch(() => ({}))) as { sub?: string; email?: string }
-  if (!info.sub || !info.email) return c.redirect(settingsUrl(c, { drive_error: 'google' }), 302)
+  if (!info.sub || !info.email) throw notConnected('google')
 
   const db = getDb(c.env.DB)
   const t = schema.driveConnections
@@ -125,7 +150,7 @@ driveRoutes.openapi(createRoute({
   await c.env.KV.put(`drive:at:${stored.studioId}`, JSON.stringify({ token: tokens.access_token, expiresAt: new Date(Date.now() + (tokens.expires_in ?? 3600) * 1000).toISOString() }), { expirationTtl: Math.max(60, (tokens.expires_in ?? 3600) - 300) })
   audit(c, 'drive.connect', { type: 'studio', id: stored.studioId }, { email: info.email }, stored.userId)
   emit(c, stored.studioId, 'studio')
-  return c.redirect(settingsUrl(c, { drive: 'connected' }), 302)
+  return c.json(await statusOf(c, stored.studioId), 200)
 })
 
 driveRoutes.openapi(createRoute({

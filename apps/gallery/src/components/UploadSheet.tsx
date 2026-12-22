@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Clock, ImagePlus, MessageCircle, X } from 'lucide-react'
 import { Meter, useToast } from '@frameline/ui'
-import { fmt, type Album, type HttpUploadFile, type PublicEvent, type PublicStudio } from '@frameline/shared'
-import { useApi } from '../lib/api'
+import { fmt, type Photo, type Album, type HttpUploadFile, type PublicEvent, type PublicStudio } from '@frameline/shared'
+import { isLiveApi, useApi } from '../lib/api'
 import { guest, useGuest, type EventSession } from '../lib/guest'
 import { friendlyError } from '../lib/errors'
 import { waLink } from '../lib/brand'
@@ -70,16 +70,16 @@ export function UploadSheet({ open, onOpenChange, event, studio, guestAlbum, ses
   async function send() {
     if (!picked.length) return
     setStage('sending'); setProgress(0)
+    const created: Photo[] = []
+    const uploadedBy = session.registration?.name ?? profileName ?? session.greeting ?? 'Guest'
     try {
-      const files: HttpUploadFile[] = []
       for (const [i, p] of picked.entries()) {
-        // The preview data URL is what the mock keeps; the HTTP client uploads the original bytes (blob).
-        const r = await toDataUrl(p.file)
-        files.push({ filename: p.file.name, size: p.file.size, contentType: p.file.type || 'image/jpeg', blob: p.file, ...r })
+        // The preview data URL is what the sample data keeps. The real API gets the file itself: unpacking 20 photos
+        // at once made phones drop the page. One at a time, so the bar tells the truth and what was sent stays sent.
+        const file: HttpUploadFile = { filename: p.file.name, size: p.file.size, contentType: p.file.type, blob: p.file, ...(isLiveApi ? {} : await toDataUrl(p.file)) }
+        created.push(...await api.uploadGuestPhotos(event.shortId, [file], { uploadedBy }))
         setProgress(i + 1)
       }
-      const uploadedBy = session.registration?.name ?? profileName ?? session.greeting ?? 'Guest'
-      const created = await api.uploadGuestPhotos(event.shortId, files, { uploadedBy })
       guest.patchSession(event.shortId, (s) => ({ uploads: s.uploads + created.length }))
       setSent(created.length)
       setPending(created.some((c) => c.reviewStatus === 'pending'))
@@ -91,6 +91,12 @@ export function UploadSheet({ open, onOpenChange, event, studio, guestAlbum, ses
       if (f.code === 'guest_upload_limit' && /reached its limit/.test(f.body)) setFull(true)
       if (f.code === 'guest_upload_limit' || f.code === 'guest_uploads_disabled' || f.code === 'no_guest_album') setNote(`${f.title}. ${f.body}`)
       else error(f.title, f.body)
+      if (created.length) {
+        guest.patchSession(event.shortId, (s) => ({ uploads: s.uploads + created.length }))
+        picked.slice(0, created.length).forEach((p) => URL.revokeObjectURL(p.url))
+        setPicked((l) => l.slice(created.length))
+        setNote(`${created.length} sent. These didn’t go: try again.`)
+      }
       setStage('pick')
     }
   }

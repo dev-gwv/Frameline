@@ -28,7 +28,7 @@ export function AccessCard({ event, set }: CardProps) {
       <ToggleRow
         icon={<KeyRound size={15} />} title="Ask for a PIN" checked={s.access === 'link-pin'} disabled={approving}
         onChange={(v) => set({ access: v ? 'link-pin' : 'link' })}
-        description={approving ? 'Off while you approve each guest' : s.access === 'link-pin'
+        description={approving ? 'Off while every guest signs up instead' : s.access === 'link-pin'
           ? <>PIN <b className="text-ink tnum">{s.pin}</b> · <TextLink onClick={() => setAskPin(true)}>New PIN</TextLink></>
           : 'Anyone with the link can open it'}
       />
@@ -46,9 +46,9 @@ export function AccessCard({ event, set }: CardProps) {
       )}
       <MoreOptions>
         <ToggleRow
-          icon={<UserCheck size={15} />} title="Only people you approve" checked={approving}
+          icon={<UserCheck size={15} />} title="Every guest signs up first" checked={approving}
           onChange={(v) => set({ access: v ? 'registered' : 'link-pin' })}
-          description={approving ? 'Guests ask first; you approve them in Guests' : 'Off: the link (and PIN) is enough'}
+          description={approving ? 'No PIN: each guest gives their name and email, and you can remove anyone in Guests' : 'Off: the link (and PIN) is enough'}
         />
       </MoreOptions>
       <ConfirmDialog

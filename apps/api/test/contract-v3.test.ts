@@ -91,10 +91,11 @@ describe('guest uploads', () => {
 })
 
 describe('download policy', () => {
-  it('counts "Download all" uses per guest device (5) and checks the PIN on open galleries', async () => {
+  it('counts "Download all" uses per guest device (5) and asks for the PIN only where the gallery has one', async () => {
     const device = `dev-${crypto.randomUUID()}`
     const h = { 'x-guest-device': device }
-    expectProblem(await call(`/v1/public/events/${TESSERA}/download-pin`, { headers: h, body: {} }), 401, 'pin_required')
+    const other = { 'x-guest-device': `dev-${crypto.randomUUID()}` }
+    expect((await call(`/v1/public/events/${TESSERA}/download-pin`, { headers: other, body: {} })).json.remaining).toBe(4)
     expectProblem(await call(`/v1/public/events/${TESSERA}/download-pin`, { headers: h, body: { pin: '0000' } }), 401, 'invalid_pin')
     for (let left = 4; left >= 0; left--) {
       const r = await call(`/v1/public/events/${TESSERA}/download-pin`, { headers: h, body: { pin: '5211' } })

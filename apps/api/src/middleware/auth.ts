@@ -71,15 +71,22 @@ export function requireStudio(min: Role = 'uploader', action?: string) {
   })
 }
 
-/** Guest token (from PIN check / registration) for /v1/public endpoints. Optional unless `required`. */
+/**
+ * Guest token (from PIN check / registration) for /v1/public endpoints.
+ *
+ * One that has run out (12 hours) still says who the guest is (`expired: true`), and nothing more: no "see all", no
+ * PIN. Without that, a guest who came back the next day was a stranger: a new entry in the studio's list, and their
+ * favourites and orders gone.
+ */
 export async function guestFromRequest(c: Context<AppEnv>): Promise<GuestClaims | null> {
   const token = bearer(c) ?? c.req.header('x-guest-token') ?? c.req.query('token') ?? null
   if (!token) return null
   const r = await verifyJwt(c.env.JWT_SECRET, token, 'guest')
   if (!r.ok) {
-    throw r.error === 'expired'
-      ? new Unauthorized('Your gallery session has expired. Enter the PIN again.', 'guest_token_expired')
-      : new Unauthorized('The gallery token is invalid.', 'invalid_guest_token')
+    if (r.error === 'expired' && r.claims?.aud === 'guest') {
+      return { eventId: String(r.claims.sub), guestId: r.claims.gid as string | undefined, studioId: String(r.claims.sid), all: false, vp: false, expired: true }
+    }
+    throw new Unauthorized('The gallery token is invalid.', 'invalid_guest_token')
   }
   return { eventId: String(r.claims.sub), guestId: r.claims.gid as string | undefined, studioId: String(r.claims.sid), all: r.claims.all === true, vp: r.claims.vp === true }
 }

@@ -122,7 +122,10 @@ export async function completeUploadSession(c: Context<AppEnv>, a: {
       if (sent.parts.length !== f.partCount) {
         throw new ValidationFailed([{ field: `files.${f.photoId}.parts`, in: 'body', message: `Expected ${f.partCount} parts, got ${sent.parts.length}`, code: 'parts_mismatch' }])
       }
-      await completeMultipart(c.env, up.mode as UploadMode, f.key, f.multipartId, sent.parts)
+      try { await completeMultipart(c.env, up.mode as UploadMode, f.key, f.multipartId, sent.parts) } catch (e) {
+        // An earlier try may have joined this file and then failed on the next one: it is there, so carry on.
+        if (!(await c.env.MEDIA.head(f.key))) throw e
+      }
       // Part URLs don't bind a length, so check what really arrived against the size declared (and checked) at start.
       const stored = await c.env.MEDIA.head(f.key)
       if (!stored || stored.size > f.size) {
@@ -347,7 +350,8 @@ uploadRoutes.get('/media/:key{.+}', async (c) => {
   }
   if (inDrive) {
     // The original is in the studio's Google Drive (the web copy, in R2, is served below like any file).
-    const f = await openOriginal(c.env, inDrive, { range: c.req.header('range') })
+    // Always whole: a part sent as if it were the file would be a broken photo.
+    const f = await openOriginal(c.env, inDrive)
     if (!f) throw new NotFound('File')
     const headers = new Headers({ 'Content-Type': f.contentType ?? 'application/octet-stream', 'Cache-Control': cache })
     if (f.size) headers.set('Content-Length', String(f.size))
@@ -366,5 +370,15 @@ uploadRoutes.get('/media/:key{.+}', async (c) => {
   headers.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
   headers.set('X-Content-Type-Options', 'nosniff')
   if (!('body' in obj) || !obj.body) return new Response(null, { status: 304, headers })
-  return new Response(obj.body, { status: c.req.header('range') ? 206 : 200, headers })
+  const r = obj.range as { offset?: number; length?: number; suffix?: number } | undefined
+  if (c.req.header('range') && r) {
+    // A part must say which part it is, or a browser resuming a download joins the wrong bytes.
+    const from = r.suffix !== undefined ? Math.max(0, obj.size - r.suffix) : r.offset ?? 0
+    const length = r.suffix !== undefined ? obj.size - from : r.length ?? obj.size - from
+    if (from > 0 || length < obj.size) {
+      headers.set('Content-Range', `bytes ${from}-${from + length - 1}/${obj.size}`)
+      return new Response(obj.body, { status: 206, headers })
+    }
+  }
+  return new Response(obj.body, { status: 200, headers })
 })

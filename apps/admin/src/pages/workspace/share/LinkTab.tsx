@@ -5,12 +5,12 @@ import { Button, ConfirmDialog, Field, Select, useToast } from '@frameline/ui'
 import { errorMessage, useApi, useServerFeatures } from '../../../lib/api'
 import { copyText, displayUrl, galleryLink } from '../lib'
 import { fullPinMatters, useFullAccessPin } from './fullAccessPin'
-import { fillTemplate, loadTemplate, mailtoUrl, variableValues, whatsappUrl } from './message'
+import { fillTemplate, loadTemplate, templateFor, mailtoUrl, variableValues, whatsappUrl } from './message'
 
 export const ACCESS_LABEL: Record<AccessMode, string> = {
   link: 'Anyone with the link',
   'link-pin': 'Anyone with the link and PIN',
-  registered: 'Only guests you approve',
+  registered: 'Guests who sign up',
 }
 
 export function useCopy() {
@@ -35,7 +35,7 @@ export function useLinkTab(event: PhotoEvent, studio: Studio | undefined, onSpec
   const s = event.settings
   const guests = s.access === 'link-pin' ? `Guests with PIN ${s.pin}` : 'Guests'
   const link = galleryLink(event, s.shortLinks)
-  const message = fillTemplate(loadTemplate(), variableValues(event, studio))
+  const message = fillTemplate(templateFor(event, loadTemplate()), variableValues(event, studio))
 
   const setAccess = async (access: AccessMode) => {
     const before = s.access

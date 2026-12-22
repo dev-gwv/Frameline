@@ -5,7 +5,7 @@ import { Button } from '@frameline/ui'
 import { fmt } from '@frameline/shared'
 import { Container, GridSkeleton, linkBtn, PageTop, PhotoGrid, StateBlock } from '../components/common'
 import { EventShell } from '../components/Shell'
-import { useMyFavourites } from '../lib/queries'
+import { useMyFavourites, usePhotosById } from '../lib/queries'
 import { DownloadSheet } from '../components/DownloadSheet'
 import { useEventCtx } from './EventLayout'
 
@@ -19,7 +19,8 @@ export function Favourites() {
   const [dl, setDl] = useState(false)
   const registered = !!session.auth?.guestId
   const remote = useMyFavourites(event.shortId, registered)
-  const photos = useMemo(() => session.favourites.map((id) => session.favPhotos[id]).filter((p) => !!p).reverse(), [session.favourites, session.favPhotos])
+  const fresh = usePhotosById(event.shortId, session.favourites, seeAll && !registered).data
+  const photos = useMemo(() => session.favourites.map((id) => fresh?.find((p) => p.id === id) ?? session.favPhotos[id]).filter((p) => !!p).reverse(), [session.favourites, session.favPhotos, fresh])
   const downloadable = photos.filter((p) => session.purchased.includes(p.id) || event.settings.downloads === 'all' || (event.settings.downloads === 'own' && ownIds.has(p.id)))
   const browse = seeAll ? `${base}/a/all` : session.match ? `${base}/me` : base
 

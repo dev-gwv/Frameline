@@ -18,6 +18,8 @@ import { audit } from '../services/audit'
 import { albumForMember, eventForMember, recountStatements } from '../services/events'
 import { emit } from '../services/realtime'
 import { aiOn } from '../lib/features'
+import { processJob } from '../services/add-photos'
+import { countStudioZipMail } from '../services/mail-limits'
 
 export const photoRoutes = createRouter()
 
@@ -231,7 +233,7 @@ async function photosOwned(db: DB, m: Membership, ids: string[], opts: { trashed
 photoRoutes.openapi(createRoute({
   method: 'patch', path: '/photos', tags: ['Photos'], summary: 'Bulk update photos (hide/show, move to album)', security,
   middleware: [requireStudio('editor', 'edit photos')] as const,
-  request: { body: body(z.object({ ids: Ids, patch: z.object({ hidden: z.boolean(), albumId: z.string().max(128) }).partial().strict() })) },
+  request: { body: body(z.object({ ids: Ids, patch: z.object({ hidden: z.boolean(), albumId: z.string().min(1).max(128) }).partial().strict() })) },
   responses: { 200: json(z.object({ updated: z.number().int() })), ...problems(401, 403, 404, 422) },
 }), async (c) => {
   const m = membershipOf(c)
@@ -247,7 +249,11 @@ photoRoutes.openapi(createRoute({
     }
   }
   const p = schema.photos
-  for (const part of chunk(found.map((f) => f.id))) await db.update(p).set(patch).where(inArray(p.id, part)).run()
+  for (const part of chunk(found.map((f) => f.id))) {
+    await db.update(p).set(patch).where(inArray(p.id, part)).run()
+    // A copy (a picks album) is the same picture: hiding it in one album and leaving it in another hides nothing.
+    if (patch.hidden !== undefined) await db.update(p).set({ hidden: patch.hidden }).where(and(eq(p.studioId, m.studioId), inArray(p.copiedFrom, part))).run()
+  }
   if (patch.albumId) for (const e of events) await db.batch(recountStatements(db, e))
   emit(c, m.studioId, 'photos', 'albums', 'events')
   return c.json({ updated: found.length }, 200)
@@ -378,7 +384,8 @@ photoRoutes.openapi(createRoute({
   const copies = sources.map((src, i) => ({
     ...src, id: newId('ph'), albumId: target.id, index: (top ?? 0) + i + 1, favourites: 0, downloads: 0, views: 0, createdAt: now,
     // Shares the original file and never counts a second time in the event's photoCount/quota (recountStatements).
-    copiedFrom: src.id,
+    // A copy of a copy points at the original too: files and hiding are looked up from there.
+    copiedFrom: src.copiedFrom ?? src.id,
   }))
   const faceRows = copies.flatMap((cp, i) => sources[i].faces.map((f) => ({ id: newId('fc'), photoId: cp.id, eventId: cp.eventId, personId: f.personId, box: f.box, vectorId: null })))
   if (copies.length) {
@@ -459,10 +466,10 @@ photoRoutes.openapi(createRoute({
   const db = getDb(c.env.DB)
   const ev = await eventForMember(db, m, c.req.valid('param').id)
   const p = schema.photos
-  const rows = await db.select({ id: p.id, key: p.r2Key, quality: p.quality }).from(p).where(and(eq(p.eventId, ev.id), eq(p.status, 'ready'), isNull(p.deletedAt), isNotNull(p.r2Key)))
+  const rows = await db.select({ id: p.id, eventId: p.eventId, studioId: p.studioId, r2Key: p.r2Key, storage: p.storage, quality: p.quality }).from(p).where(and(eq(p.eventId, ev.id), eq(p.status, 'ready'), isNull(p.deletedAt), isNotNull(p.r2Key)))
   // Face finding progress (event stats) counts these as pending until the processor is done with them.
   for (const part of chunk(rows.map((r) => r.id))) await db.update(p).set({ facesIndexedAt: null }).where(inArray(p.id, part)).run()
-  const jobs = rows.map((r) => ({ body: { kind: 'process-photo' as const, photoId: r.id, eventId: ev.id, studioId: m.studioId, key: r.key, quality: r.quality, reindex: true } }))
+  const jobs = rows.map((r) => ({ body: { ...processJob(r, r.quality), reindex: true } }))
   for (let i = 0; i < jobs.length; i += 100) await c.env.PHOTO_QUEUE.sendBatch(jobs.slice(i, i + 100))
   audit(c, 'faces.reindex', { type: 'event', id: ev.id }, { queued: jobs.length })
   emit(c, m.studioId, 'photos')
@@ -474,7 +481,7 @@ photoRoutes.openapi(createRoute({
   middleware: [requireStudio('editor', 'export photos'), idempotent] as const,
   request: {
     params: IdParam, headers: IdempotencyHeader,
-    body: body(z.object({ email: z.email().max(254), albumId: z.string().max(128).optional(), photoIds: z.array(z.string().max(128)).max(5000).optional() })),
+    body: body(z.object({ email: z.email().max(254), albumId: z.string().max(128).optional(), photoIds: z.array(z.string().max(128)).min(1).max(20_000).optional() })),
   },
   responses: { 202: json(ZipRequest, 'Queued'), ...problems(401, 403, 404, 422) },
 }), async (c) => {
@@ -487,6 +494,8 @@ photoRoutes.openapi(createRoute({
     const [{ n }] = await db.select({ n: count() }).from(schema.photos).where(photoFilter(ev.id, { albumId: input.albumId }))
     photoCount = n
   }
+  if (!photoCount) throw new Conflict('There are no photos here to export yet.', 'zip_empty')
+  await countStudioZipMail(c.env, m.studioId)
   const row = {
     id: newId('zip'), studioId: m.studioId, eventId: ev.id, albumId: input.albumId ?? null, photoIds: input.photoIds ?? null, email: input.email,
     photoCount, status: 'queued' as const, requestedAt: nowIso(), readyAt: null, url: null, guestId: null, requestedBy: 'studio' as const,

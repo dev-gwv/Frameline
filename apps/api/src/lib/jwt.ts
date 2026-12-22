@@ -28,7 +28,7 @@ export async function signJwt(secret: string, claims: { sub: string; aud: JwtCla
 export type JwtError = 'malformed' | 'bad_signature' | 'expired' | 'wrong_audience'
 
 /** Verifies signature, expiry (30s leeway), issuer and audience. */
-export async function verifyJwt(secret: string, token: string, audience: JwtClaims['aud']): Promise<{ ok: true; claims: JwtClaims } | { ok: false; error: JwtError }> {
+export async function verifyJwt(secret: string, token: string, audience: JwtClaims['aud']): Promise<{ ok: true; claims: JwtClaims } | { ok: false; error: JwtError; claims?: JwtClaims }> {
   const parts = token.split('.')
   if (parts.length !== 3) return { ok: false, error: 'malformed' }
   const [head, body, sig] = parts
@@ -45,8 +45,9 @@ export async function verifyJwt(secret: string, token: string, audience: JwtClai
   try { sigBytes = fromBase64Url(sig) } catch { return { ok: false, error: 'malformed' } }
   if (!(await hmacVerify(secret, `${head}.${body}`, sigBytes))) return { ok: false, error: 'bad_signature' }
   const now = Math.floor(Date.now() / 1000)
-  if (typeof claims.exp !== 'number' || claims.exp + 30 < now) return { ok: false, error: 'expired' }
   if (claims.iss !== ISSUER) return { ok: false, error: 'bad_signature' }
+  // Correctly signed, only too old: the claims come along for callers that may still use who it names.
+  if (typeof claims.exp !== 'number' || claims.exp + 30 < now) return { ok: false, error: 'expired', claims }
   if (claims.aud !== audience) return { ok: false, error: 'wrong_audience' }
   return { ok: true, claims }
 }

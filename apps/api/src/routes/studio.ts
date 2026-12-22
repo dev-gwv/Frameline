@@ -1,5 +1,5 @@
 import { createRoute, z } from '@hono/zod-openapi'
-import { and, asc, eq, gt, inArray, isNull } from 'drizzle-orm'
+import { and, asc, eq, gt, isNull } from 'drizzle-orm'
 import { handleProblem } from '@frameline/shared'
 import { getDb, schema } from '../db/client'
 import { appConfig, studioOut, usageOut, watermarkOut, websiteOut } from '../db/mappers'
@@ -19,6 +19,8 @@ import { getMailer } from '../services/mailer'
 import { normalizeEmail } from '../services/provisioning'
 import { emit } from '../services/realtime'
 import { coverOf } from '../services/sa-cover'
+import { inIds } from '../lib/sql'
+import { countInviteMail } from '../services/mail-limits'
 
 export const studioRoutes = createRouter()
 
@@ -66,7 +68,12 @@ studioRoutes.openapi(createRoute({
   description: 'The studio is chosen by the `X-Studio-Id` header, else your first membership.',
   middleware: [requireStudio('uploader')] as const,
   responses: { 200: json(Studio), ...problems(401, 403) },
-}), async (c) => c.json(studioOut(await loadStudio(getDb(c.env.DB), membershipOf(c).studioId)), 200))
+}), async (c) => {
+  const m = membershipOf(c)
+  const studio = studioOut(await loadStudio(getDb(c.env.DB), m.studioId))
+  // Billing details are for the people who run the studio, not a freelancer uploading to one event.
+  return c.json(m.role === 'uploader' ? { ...studio, billing: undefined } : studio, 200)
+})
 
 studioRoutes.openapi(createRoute({
   method: 'patch', path: '/studio', tags: ['Studio'], summary: 'Update studio profile and branding', security,
@@ -123,9 +130,9 @@ studioRoutes.openapi(createRoute({
   responses: { 200: json(Usage), ...problems(401, 403) },
 }), async (c) => {
   const db = getDb(c.env.DB)
-  const studioId = membershipOf(c).studioId
+  const { studioId, role } = membershipOf(c)
   const cover = await coverOf(db, studioId)
-  return c.json({ ...usageOut(await loadStudio(db, studioId)), ...(cover ? { saCover: cover } : {}) }, 200)
+  return c.json({ ...usageOut(await loadStudio(db, studioId)), ...(role === 'uploader' ? { walletCredits: 0 } : {}), ...(cover ? { saCover: cover } : {}) }, 200)
 })
 
 studioRoutes.openapi(createRoute({
@@ -227,7 +234,7 @@ studioRoutes.openapi(createRoute({
   const eventIds = [...new Set([...members.flatMap((r) => r.m.eventIds), ...invites.flatMap((i) => i.eventIds)])]
   const names = new Map<string, string>()
   if (eventIds.length) {
-    for (const e of await db.select({ id: schema.events.id, name: schema.events.name }).from(schema.events).where(inArray(schema.events.id, eventIds))) names.set(e.id, e.name)
+    for (const e of await db.select({ id: schema.events.id, name: schema.events.name }).from(schema.events).where(inIds(schema.events.id, eventIds))) names.set(e.id, e.name)
   }
   const label = (role: 'owner' | 'editor' | 'uploader', ids: string[]) => accessLabel(role, ids.map((id) => names.get(id)).filter((x): x is string => !!x))
   const items = [
@@ -252,7 +259,7 @@ studioRoutes.openapi(createRoute({
   const { email, role, eventIds } = c.req.valid('json')
   const db = getDb(c.env.DB)
   if (eventIds.length) {
-    const found = await db.select({ id: schema.events.id }).from(schema.events).where(and(eq(schema.events.studioId, m.studioId), inArray(schema.events.id, eventIds)))
+    const found = await db.select({ id: schema.events.id }).from(schema.events).where(and(eq(schema.events.studioId, m.studioId), inIds(schema.events.id, eventIds)))
     if (found.length !== new Set(eventIds).size) throw new NotFound('One or more events')
   }
   const assigned = role === 'uploader' ? eventIds : []
@@ -268,6 +275,7 @@ studioRoutes.openapi(createRoute({
   const [pending] = await db.select().from(schema.teamInvites)
     .where(and(eq(schema.teamInvites.studioId, m.studioId), eq(schema.teamInvites.email, email), isNull(schema.teamInvites.acceptedAt), gt(schema.teamInvites.expiresAt, nowIso()))).limit(1)
   if (pending) throw new Conflict(`${email} already has a pending invite.`, 'invite_pending')
+  await countInviteMail(c.env, m.studioId, 1)
   const id = newId('inv')
   await db.insert(schema.teamInvites).values({
     id, studioId: m.studioId, email, role, eventIds: assigned, invitedBy: me.id, createdAt: nowIso(), expiresAt: new Date(Date.now() + 14 * 86_400_000).toISOString(),

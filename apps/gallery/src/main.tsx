@@ -9,6 +9,16 @@ import './index.css'
 
 initPwa()
 
+// After a new release the page a tab still has open asks for files that are gone: load the new one, once.
+window.addEventListener('vite:preloadError', (e) => {
+  try {
+    if (Date.now() - Number(sessionStorage.getItem('frameline.reloaded') ?? 0) < 60_000) return
+    sessionStorage.setItem('frameline.reloaded', String(Date.now()))
+  } catch { return }
+  e.preventDefault()
+  location.reload()
+})
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ToastProvider>

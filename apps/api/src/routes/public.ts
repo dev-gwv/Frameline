@@ -10,7 +10,8 @@ import { guestPhotosOut, studioPhotosOut } from '../lib/media-sign'
 import { zipFileSize, zipParts, zipPhotos } from '../services/zips'
 import { emailOn } from '../services/mailer'
 import { AppError, Forbidden, NotConfigured, NotFound, RateLimited, Unauthorized, ValidationFailed } from '../lib/errors'
-import { background, clientIp } from '../lib/http'
+import { inIds } from '../lib/sql'
+import { attachment, background, clientIp, clientNet } from '../lib/http'
 import { newId, nowIso } from '../lib/ids'
 import { signJwt } from '../lib/jwt'
 import { ZipWriter } from '../lib/zip'
@@ -27,6 +28,7 @@ import {
 } from '../schemas/domain'
 import { logDownload, logDownloadsBatch, type DownloadLogRow } from '../services/downloads'
 import { bumpDaily } from '../services/stats'
+import { countGuestZipMail } from '../services/mail-limits'
 import { PhotoSortEnum } from './photos'
 import { addLedger } from '../services/billing'
 import { matchFaces, searchBySelfie, visiblePhotos as visible } from '../services/faces'
@@ -52,6 +54,8 @@ publicRoutes.use('*', limits.publicGallery)
 const GUEST_TTL_SEC = 12 * 3600
 const PIN_MAX_TRIES = 5
 const PIN_LOCK_SEC = 900
+/** Wrong PINs from one network in PIN_LOCK_SEC: a venue's Wi-Fi is one address, so more than one phone's worth. */
+const PIN_NETWORK_MAX_TRIES = 40
 /** Largest photo a guest may add (phone photos are a few MB). */
 const GUEST_FILE_BYTES = 40 * 1024 ** 2
 /** Wrong PINs per gallery per hour from all devices together. */
@@ -92,6 +96,7 @@ async function guestAccess(c: Context<AppEnv>, e: EventRow): Promise<Claims | nu
   const g = await readGuest(c)
   if (g && g.eventId !== e.id) throw new Forbidden('This gallery token belongs to a different event.', 'wrong_event')
   if (e.settings.access === 'link-pin' && !g) throw new Unauthorized('Enter the gallery PIN first.', 'pin_required')
+  if (e.settings.access === 'link-pin' && g?.expired) throw new Unauthorized('Your gallery session has expired. Enter the PIN again.', 'guest_token_expired')
   if (e.settings.access === 'registered' && !g?.guestId) throw new Unauthorized('Register with your name and email first.', 'registration_required')
   if (g?.guestId) {
     const [row] = await getDb(c.env.DB).select({ removedAt: schema.guests.removedAt }).from(schema.guests).where(eq(schema.guests.id, g.guestId)).limit(1)
@@ -166,19 +171,28 @@ async function checkPin(c: Context<AppEnv>, e: EventRow, pin: string): Promise<'
   // guesses can't all slip past the lock; a correct PIN takes its try back. The per-gallery count stops guessing
   // spread over many IPs.
   const limiter = (key: string) => c.env.RATE_LIMITER.get(c.env.RATE_LIMITER.idFromName(key))
-  const device = limiter(`pin-fail:${clientIp(c)}:${e.id}`)
+  // Per phone where it says which one it is, so one guest's mistakes don't lock out everyone on the same Wi-Fi. A
+  // made-up device id gets no further than the network's and the gallery's own counts.
+  const phone = c.req.header('x-guest-device')
+  const device = limiter(`pin-fail:${clientNet(c)}:${phone && DEVICE_RE.test(phone) ? phone : '-'}:${e.id}`)
+  const network = limiter(`pin-fail-net:${clientNet(c)}:${e.id}`)
   const gallery = limiter(`pin-fail-event:${e.id}`)
   const d = await device.hit(PIN_MAX_TRIES, PIN_LOCK_SEC * 1000)
   if (!d.success) throw new RateLimited(d.reset, 'Too many wrong PINs. Try again in 15 minutes, or ask the photographer.', 'pin_locked')
+  const w = await network.hit(PIN_NETWORK_MAX_TRIES, PIN_LOCK_SEC * 1000)
+  if (!w.success) {
+    await device.forgive()
+    throw new RateLimited(w.reset, 'Too many wrong PINs from this network. Try again in 15 minutes, or ask the photographer.', 'pin_locked')
+  }
   const g = await gallery.hit(PIN_GALLERY_MAX_TRIES, 3_600_000)
   if (!g.success) {
-    await device.forgive()
+    await Promise.all([device.forgive(), network.forgive()])
     throw new RateLimited(g.reset, 'Too many wrong PINs have been tried on this gallery. Try again later, or ask the photographer.', 'pin_locked')
   }
   const full = e.settings.fullAccessPin
   const kind = full && timingSafeEqual(pin, full) ? 'full' : timingSafeEqual(pin, e.settings.pin) ? 'event' : undefined
   if (kind) {
-    await Promise.all([device.forgive(), gallery.forgive()])
+    await Promise.all([device.forgive(), network.forgive(), gallery.forgive()])
     return kind
   }
   const left = Math.max(0, d.remaining)
@@ -188,7 +202,7 @@ async function checkPin(c: Context<AppEnv>, e: EventRow, pin: string): Promise<'
 
 publicRoutes.openapi(createRoute({
   method: 'post', path: '/events/{shortId}/pin', tags: ['Public gallery'], summary: 'Check the gallery PIN and get a guest token',
-  description: `${PIN_MAX_TRIES} wrong PINs lock this gallery for ${PIN_LOCK_SEC / 60} minutes (per device IP). The event PIN opens the gallery; with face privacy on, guests still see only their own photos. The full-access PIN (when the studio set one) lets the guest browse every photo.`,
+  description: `${PIN_MAX_TRIES} wrong PINs lock this gallery for ${PIN_LOCK_SEC / 60} minutes (per device; a network and a gallery have higher limits of their own). The event PIN opens the gallery; with face privacy on, guests still see only their own photos. The full-access PIN (when the studio set one) lets the guest browse every photo.`,
   request: { params: ShortIdParam, body: body(z.object({ pin: z.string().trim().min(1).max(10) })) },
   responses: { 200: json(GuestSession), ...problems(401, 403, 404, 422) },
 }), async (c) => {
@@ -223,7 +237,7 @@ publicRoutes.openapi(createRoute({
   const { e } = await openEvent(c, c.req.valid('param').shortId)
   const prior = await readGuest(c).catch(() => null)
   if (prior && prior.eventId !== e.id) throw new Forbidden('This gallery token belongs to a different event.', 'wrong_event')
-  if (e.settings.access === 'link-pin' && !prior) throw new Unauthorized('Enter the gallery PIN first.', 'pin_required')
+  if (e.settings.access === 'link-pin' && (!prior || prior.expired)) throw new Unauthorized('Enter the gallery PIN first.', 'pin_required')
   const input = c.req.valid('json')
   const db = getDb(c.env.DB)
   const email = (input.email ?? '').toLowerCase()
@@ -300,6 +314,7 @@ publicRoutes.openapi(createRoute({
 const PublicPhotoQuery = z.object({
   albumId: z.string().max(128).optional(),
   personId: z.string().max(128).optional(),
+  ids: z.string().max(8000).optional().transform((v) => (v ? v.split(',').slice(0, 100) : undefined)).openapi({ description: 'Only these photos (comma-separated, at most 100), in whichever album.' }),
   sort: PhotoSortEnum.default('capture'),
   highlights: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
   limit: z.coerce.number().int().min(1).max(200).default(60),
@@ -322,8 +337,8 @@ publicRoutes.openapi(createRoute({
   const db = getDb(c.env.DB)
   const p = schema.photos
   const where = and(
-    eq(p.eventId, e.id), visible(p),
-    q.albumId ? eq(p.albumId, q.albumId) : sql`${p.albumId} IN (SELECT id FROM albums WHERE event_id = ${e.id} AND kind = 'album' AND deleted_at IS NULL)`,
+    eq(p.eventId, e.id), visible(p), q.ids ? inIds(p.id, q.ids) : undefined,
+    q.albumId ? eq(p.albumId, q.albumId) : q.ids ? sql`${p.albumId} IN (SELECT id FROM albums WHERE event_id = ${e.id} AND deleted_at IS NULL)` : sql`${p.albumId} IN (SELECT id FROM albums WHERE event_id = ${e.id} AND kind = 'album' AND deleted_at IS NULL)`,
     q.personId ? sql`${p.id} IN (SELECT photo_id FROM faces WHERE person_id = ${q.personId})` : undefined,
   )
   const [{ total }] = await db.select({ total: count() }).from(p).where(where)
@@ -396,7 +411,8 @@ async function visiblePhoto(c: Context<AppEnv>, photoId: string) {
     .innerJoin(schema.events, eq(schema.events.id, schema.photos.eventId))
     .where(and(eq(schema.photos.id, photoId), visible(), isNull(schema.events.deletedAt))).limit(1)
   if (!row || blockedReason(row.e)) throw new NotFound('Photo', photoId)
-  return row
+  // The same rules as eventByShortId: with AI off, "own photos only" is "all", or every download answered 403.
+  return { ...row, e: { ...row.e, settings: effectiveSettings(c.env, row.e.settings) } }
 }
 
 publicRoutes.openapi(createRoute({
@@ -500,7 +516,7 @@ const normPhone = (v: string) => { const d = v.replace(/\D/g, ''); return d.leng
 publicRoutes.openapi(createRoute({
   method: 'post', path: '/events/{shortId}/notify', tags: ['Public gallery'], summary: '"Notify me" when the first photos go live',
   description: 'For galleries with no photos yet. When the first photos become visible the API messages this number once (SMS/WhatsApp; simulated as a log line until a provider is configured). 409 `already_live` when there are photos already. Asking again with the same number is fine.',
-  middleware: [idempotent] as const,
+  middleware: [limits.publicForm, idempotent] as const,
   request: { params: ShortIdParam, headers: IdempotencyHeader, body: body(NotifyBody) },
   responses: { 201: json(NotifyRequest, 'Subscribed'), ...problems(404, 409, 422) },
 }), async (c) => {
@@ -530,7 +546,7 @@ publicRoutes.openapi(createRoute({
 
 publicRoutes.openapi(createRoute({
   method: 'post', path: '/events/{shortId}/download-pin', tags: ['Public gallery'], summary: 'Unlock "Download all" (PIN + use counter)',
-  description: `Checks the event PIN (works on galleries without a PIN gate; VIP links with an embedded PIN may omit it) and uses one of the guest’s ${DOWNLOAD_ALL_LIMIT} "Download all" uses. Counted per X-Guest-Device, else per registered guest, else per IP.`,
+  description: `Checks the event PIN (galleries without a PIN gate and VIP links with an embedded PIN may omit it) and uses one of the guest’s ${DOWNLOAD_ALL_LIMIT} "Download all" uses. Counted per X-Guest-Device, else per registered guest, else per IP.`,
   request: { params: ShortIdParam, body: body(z.object({ pin: z.string().trim().min(1).max(10).optional() })) },
   responses: { 200: json(DownloadAllowance), ...problems(401, 403, 404, 422) },
 }), async (c) => {
@@ -539,7 +555,7 @@ publicRoutes.openapi(createRoute({
   if (e.settings.downloads === 'none') throw new Forbidden('Downloads are turned off for this gallery.', 'downloads_disabled')
   const { pin } = c.req.valid('json')
   if (pin) await checkPin(c, e, pin)
-  else if (!g?.vp) throw new Unauthorized('Enter the gallery PIN to download everything.', 'pin_required')
+  else if (!g?.vp && e.settings.access === 'link-pin') throw new Unauthorized('Enter the gallery PIN to download everything.', 'pin_required')
   const key = guestIdentity(c, g) ?? `ip:${await sha256Hex(clientIp(c))}`
   const db = getDb(c.env.DB)
   const t = schema.downloadUses
@@ -558,7 +574,7 @@ publicRoutes.openapi(createRoute({
   middleware: [idempotent] as const,
   request: {
     params: ShortIdParam, headers: IdempotencyHeader,
-    body: body(z.object({ email: z.email().max(254), photoIds: z.array(z.string().max(128)).max(500).optional(), albumId: z.string().max(128).optional(), personId: z.string().max(128).optional() })),
+    body: body(z.object({ email: z.email().max(254), photoIds: z.array(z.string().max(128)).min(1).max(500).optional(), albumId: z.string().max(128).optional(), personId: z.string().max(128).optional() })),
   },
   responses: { 202: json(ZipRequest, 'Queued'), ...problems(401, 403, 404, 409, 422) },
 }), async (c) => {
@@ -594,6 +610,8 @@ publicRoutes.openapi(createRoute({
   if (!c.env.PROCESSOR_URL && await watermarkFor(c.env, e, st.originalDownloads ? '3072' : '2048')) {
     throw new AppError(409, 'watermark_required', 'Save one by one', 'This gallery adds the studio’s watermark to downloads, so the photos save one by one instead of in a ZIP.')
   }
+  if (!photoCount) throw new AppError(409, 'zip_empty', 'No photos', 'There are no photos here to download yet.')
+  await countGuestZipMail(c.env, { eventId: e.id, network: clientNet(c), email: input.email })
   const row = {
     id: newId('zip'), studioId: e.studioId, eventId: e.id, albumId: input.albumId ?? null, photoIds: ids ?? null, email: input.email,
     photoCount, status: 'queued' as const, requestedAt: nowIso(), readyAt: null, url: null, guestId: g?.guestId ?? null, requestedBy: 'guest' as const,
@@ -637,7 +655,7 @@ publicRoutes.openapi(createRoute({
     background(c, logDownload(getDb(c.env.DB), { studioId: e.studioId, eventId: e.id, photoId: p.id, filename: p.filename, guestId: g?.guestId, kind: 'single' }))
   }
   return new Response(file, {
-    headers: { 'Content-Type': 'image/jpeg', 'Content-Disposition': `attachment; filename="${p.filename.replace(/"/g, '')}"`, 'Cache-Control': 'private, max-age=3600' },
+    headers: { 'Content-Type': 'image/jpeg', 'Content-Disposition': attachment(p.filename), 'Cache-Control': 'private, max-age=3600' },
   })
 })
 
@@ -725,6 +743,7 @@ async function insertEnquiry(c: Context<AppEnv>, studioId: string, input: z.infe
 
 publicRoutes.openapi(createRoute({
   method: 'post', path: '/events/{shortId}/enquiries', tags: ['Public gallery'], summary: 'Send an enquiry from a gallery',
+  middleware: [limits.publicForm] as const,
   request: { params: ShortIdParam, body: body(EnquiryBody) },
   responses: { 201: json(Enquiry, 'Sent'), ...problems(403, 404, 422) },
 }), async (c) => {
@@ -744,6 +763,7 @@ async function studioByCode(c: Context<AppEnv>, code: string) {
 
 publicRoutes.openapi(createRoute({
   method: 'post', path: '/studios/{code}/enquiries', tags: ['Public gallery'], summary: 'Send an enquiry to a studio (handle or follow code)',
+  middleware: [limits.publicForm] as const,
   request: { params: CodeParam, body: body(EnquiryBody) },
   responses: { 201: json(Enquiry, 'Sent'), ...problems(404, 422) },
 }), async (c) => {
@@ -1084,7 +1104,9 @@ publicRoutes.openapi(createRoute({
   if (!link) throw new NotFound('Link')
   const { e } = await eventByShortId(c, link.payload.e)
   const vip = link.signed && link.kind === 'v' ? link.payload.vip : undefined
-  const session = vip?.pin || vip?.all ? await issueGuestSession(c, e, { seeAll: !!vip.all || !e.settings.facePrivacy || !e.settings.faceSearch, vipPin: !!vip.pin }) : undefined
+  // Someone this device already is in this gallery stays that guest.
+  const known = await readGuest(c).catch(() => null)
+  const session = vip?.pin || vip?.all ? await issueGuestSession(c, e, { guestId: known?.eventId === e.id ? known.guestId : undefined, seeAll: !!vip.all || !e.settings.facePrivacy || !e.settings.faceSearch, vipPin: !!vip.pin }) : undefined
   return c.json({ kind: link.kind, payload: link.payload, ...(session ? { session } : {}) }, 200)
 })
 
@@ -1107,12 +1129,14 @@ async function readyZip(c: Context<AppEnv>, id: string) {
   if (!z0 || z0.status !== 'ready' || Date.parse(z0.readyAt ?? z0.requestedAt) < Date.now() - 7 * 86_400_000) throw new NotFound('Download')
   const [ev] = await db.select().from(schema.events).where(and(eq(schema.events.id, z0.eventId), isNull(schema.events.deletedAt))).limit(1)
   if (!ev) throw new NotFound('Download')
+  // A guest's link follows the gallery: once it is off, expired or takes no downloads, so are its ZIPs.
+  if (z0.requestedBy === 'guest' && (blockedReason(ev) || ev.settings.downloads === 'none')) throw new NotFound('Download')
   return { z0, ev, rows: await zipPhotos(db, z0) }
 }
 
 publicRoutes.openapi(createRoute({
   method: 'get', path: '/zips/{id}/download', tags: ['Public gallery'], summary: 'Download a ready ZIP (streamed)',
-  description: 'The link in the "your photos are ready" email. Streams a ZIP of the files (stored, not recompressed). A studio export holds the originals. A guest ZIP follows the gallery: full size (3072 px) or web size (2048 px), with the watermark burned in by the image processor when downloads carry one; without a processor, 409 `watermark_required` for those galleries. Photos with no file to give are left out. A big request comes in numbered parts (`?part=2`; GET /zips/{id} says how many), each under 2 GB and 400 files.',
+  description: 'The link in the "your photos are ready" email. Streams a ZIP of the files (stored, not recompressed). A studio export holds the originals. A guest ZIP follows the gallery: full size (3072 px) or web size (2048 px), with the watermark burned in by the image processor when downloads carry one; without a processor, 409 `watermark_required` for those galleries. Photos with no file to give are listed in `MISSING PHOTOS.txt`. A big request comes in numbered parts (`?part=2`; GET /zips/{id} says how many), each under 2 GB and 400 files.',
   request: {
     params: z.object({ id: z.string().max(64).openapi({ param: { name: 'id', in: 'path' } }) }),
     query: z.object({ part: z.coerce.number().int().min(1).default(1) }),
@@ -1136,7 +1160,7 @@ publicRoutes.openapi(createRoute({
     if (!guestZip) return openOriginal(c.env, r)
     // Watermarked or turned by the studio: rendered now by the processor.
     if (watermark || (r.rotation && c.env.PROCESSOR_URL)) {
-      const body = await downloadFile(c.env, r, size, watermark)
+      const body = await downloadFile(c.env, r, size, watermark, { wait: true })
       return body && { body, size: 12 * 1024 * 1024 }
     }
     // Plain: full size is the original; web size the 2048 rendition, or the original when uploaded at web size.
@@ -1150,11 +1174,18 @@ publicRoutes.openapi(createRoute({
   const writer = writable.getWriter()
   const zip = new ZipWriter((chunk) => writer.write(chunk))
   const build = (async () => {
+    const missing: string[] = []
+    let full = false
     for (const r of rows) {
-      const f = await fileFor(r)
-      if (!f) continue
-      if (!zip.fits(f.size)) { await f.body.cancel(); break }
+      const f = full ? null : await fileFor(r).catch(() => null)
+      if (!f) { missing.push(r.filename); continue }
+      if (!zip.fits(f.size)) { await f.body.cancel(); full = true; missing.push(r.filename); continue }
       await zip.add(r.filename, f.body, new Date(r.capturedAt ?? r.createdAt))
+    }
+    // Never short without a word: the guest would think they have them all.
+    if (missing.length) {
+      const note = `These ${missing.length} photos could not be put in this ZIP. Open the gallery and save them there, or ask for the ZIP again later.\r\n\r\n${missing.join('\r\n')}\r\n`
+      await zip.add('MISSING PHOTOS.txt', new Response(note).body!, new Date())
     }
     await zip.finish()
     await writer.close()
@@ -1167,7 +1198,7 @@ publicRoutes.openapi(createRoute({
   return new Response(readable, {
     headers: {
       'Content-Type': 'application/zip',
-      'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      'Content-Disposition': attachment(name),
       'Cache-Control': 'private, no-store',
     },
   })
@@ -1175,6 +1206,7 @@ publicRoutes.openapi(createRoute({
 
 publicRoutes.openapi(createRoute({
   method: 'post', path: '/events/{shortId}/access-requests', tags: ['Public gallery'], summary: 'Ask the photographer for access',
+  middleware: [limits.publicForm] as const,
   request: { params: ShortIdParam, body: body(z.object({ name: z.string().trim().min(1).max(120), email: z.email().max(254), note: z.string().max(1000).default('') })) },
   responses: { 202: json(z.object({ received: z.literal(true) }), 'Request received'), ...problems(404, 422) },
 }), async (c) => {

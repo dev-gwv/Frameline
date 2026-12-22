@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { Outlet, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
+import { Navigate, Outlet, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { Archive, BellRing, CalendarX, EyeOff, ImageIcon, Mail, MessageCircle, Phone, SearchX, WifiOff } from 'lucide-react'
 import { Field, Input, Skeleton } from '@frameline/ui'
 import { FEATURES, type Photo, type PublicBlockReason, type PublicEvent, type PublicStudio } from '@frameline/shared'
 import { useMatches, useMyOrders, usePublicEvent } from '../lib/queries'
-import { guest, rememberEvent, useGuest, useSession, type EventSession } from '../lib/guest'
+import { authValid, guest, rememberEvent, useGuest, useSession, type EventSession } from '../lib/guest'
 import { telLink, waLink } from '../lib/brand'
 import { canSeeAll, needsAppChoice, needsPin, needsRegistration } from '../lib/access'
 import { errorCode, friendlyError, isNetwork, isNotFound } from '../lib/errors'
@@ -94,6 +94,8 @@ export function EventLayout() {
 
   // Gates, in order: web or app → PIN → sign-up. Each appears only if the event asks for it.
   if (needsAppChoice(event, session)) return <AppInterstitial event={event} studio={studio} />
+  // Came by a VIP link whose session has run out: the link opens it again (they were never told a PIN).
+  if (needsPin(event, session) && session.vipCode && !authValid(session)) return <Navigate to={`/v/${session.vipCode}`} replace />
   if (needsPin(event, session)) return <PinGate event={event} studio={studio} session={session} />
   if (needsRegistration(event, session)) return <RegistrationGate event={event} studio={studio} session={session} />
 

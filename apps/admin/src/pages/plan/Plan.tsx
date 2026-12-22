@@ -89,7 +89,7 @@ export default function Plan() {
 
       <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
         {PLANS.map((p) => {
-          const current = !!usage && p.id === plan.id && period === usage.period
+          const current = !!usage && p.id === plan.id && period === usage.period && !usage.trial
           const popular = p.id === 'pro'
           const lower = p.pricePerYear < plan.pricePerYear
           return (
@@ -111,7 +111,7 @@ export default function Plan() {
       </div>
       <p className="mt-3.5 text-[13.5px] text-ink-3">
         Need photos for one event only? <button type="button" className="font-bold text-accent-text hover:underline" onClick={() => talk('an event photo pack')}>Ask us on WhatsApp for an event pack</button>
-        {' · '}<button type="button" className="font-bold text-accent-text hover:underline" onClick={() => setModal('renewal-price')}>What clients pay to renew</button>
+        {payments && <>{' · '}<button type="button" className="font-bold text-accent-text hover:underline" onClick={() => setModal('renewal-price')}>What clients pay to renew</button></>}
         {' · '}Prices exclude GST.
       </p>
 

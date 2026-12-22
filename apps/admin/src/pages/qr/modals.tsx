@@ -32,7 +32,9 @@ export function NewQRModal({ open, onOpenChange, events, onCreate, busy }: {
   const [touched, setTouched] = useState(false)
   useEffect(() => {
     if (open) { setName(''); setEventId(selectable(events)[0]?.id ?? ''); setTouched(false) }
-  }, [open, events])
+    // Only when it opens (or the events arrive): a live update must not wipe what's being typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, !!events.length])
   const nameError = touched && !name.trim() ? 'Give it a name you’ll recognise, like “Studio front desk”.' : undefined
   const eventError = touched && !eventId ? 'Create an event first; the QR code needs one to open.' : undefined
   const submit = () => { setTouched(true); if (name.trim() && eventId) onCreate(name.trim(), eventId) }
@@ -69,7 +71,8 @@ export function ChangeEventModal({ qr, events, busy, onOpenChange, onSave }: {
   useEffect(() => {
     if (!qr) return
     setEventId(qr.eventId); setTarget(qr.target); setMore(qr.target !== 'web')
-  }, [qr])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qr?.id])
   const save = () => {
     if (!qr) return
     const patch: Partial<SmartQR> = {}
@@ -113,7 +116,7 @@ export function RenameModal({ qr, busy, onOpenChange, onSave }: {
 }) {
   const [name, setName] = useState('')
   const [touched, setTouched] = useState(false)
-  useEffect(() => { if (qr) { setName(qr.name); setTouched(false) } }, [qr])
+  useEffect(() => { if (qr) { setName(qr.name); setTouched(false) } }, [qr?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const error = touched && !name.trim() ? 'Type a name.' : undefined
   const submit = () => {
     setTouched(true)
@@ -152,7 +155,7 @@ export function ScheduleModal({ qr, events, busy, onOpenChange, onSave, onClear 
     setAt(current ? toLocalInput(new Date(current.at)) : toLocalInput(tomorrow))
     setError(undefined)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qr?.id, events])
+  }, [qr?.id, !!events.length])
 
   const save = () => {
     const when = new Date(at)

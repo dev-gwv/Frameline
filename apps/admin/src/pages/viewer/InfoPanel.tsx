@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Download, ExternalLink, Eye, Heart, ScanFace, Sparkles, Upload } from 'lucide-react'
-import { DEMO_NOW, fmt, toneCss, type Album, type Person, type Photo, type PhotoEvent } from '@frameline/shared'
+import { fmt, toneCss, type Album, type Person, type Photo, type PhotoEvent } from '@frameline/shared'
 import { cn } from '@frameline/ui'
 import { useServerFeatures } from '../../lib/api'
 import { GoogleDriveIcon, driveFileUrl } from '../../lib/drive'
@@ -84,7 +84,7 @@ export function InfoPanel({ photo, album, people, personName }: {
         )}
         {tab === 'activity' && (
           <ul className="flex flex-col gap-3 text-[13.5px]">
-            <li className="flex items-center gap-2.5"><Upload size={15} className="text-side-gold" />Added by {photo.uploadedBy} via {SOURCE_LABEL[photo.source].toLowerCase()} · {fmt.ago(photo.capturedAt, DEMO_NOW)}</li>
+            <li className="flex items-center gap-2.5"><Upload size={15} className="text-side-gold" />Added by {photo.uploadedBy} via {SOURCE_LABEL[photo.source].toLowerCase()}</li>
             <li className="flex items-center gap-2.5"><Eye size={15} className="text-side-gold" />{fmt.count(photo.views)} guest {photo.views === 1 ? 'view' : 'views'}</li>
             <li className="flex items-center gap-2.5"><Download size={15} className="text-side-gold" />{fmt.count(photo.downloads)} downloads</li>
             <li className="flex items-center gap-2.5"><Heart size={15} className="text-side-gold" />{fmt.count(photo.favourites)} guests added it to favourites</li>

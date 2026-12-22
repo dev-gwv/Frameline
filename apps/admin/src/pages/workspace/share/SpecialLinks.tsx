@@ -92,7 +92,8 @@ function LinkOut({ link, brand, name }: { link: GuestLinkResult; brand: string; 
 
 function AlbumLink({ event, albums, brand }: { event: PhotoEvent; albums: Album[]; brand: string }) {
   const regular = albums.filter((a) => a.kind === 'album').sort((a, b) => a.order - b.order)
-  const [albumId, setAlbumId] = useState(regular[0]?.id ?? '')
+  const [picked, setAlbumId] = useState('')
+  const albumId = picked || (regular[0]?.id ?? '') // albums may arrive after this opens
   const album = regular.find((a) => a.id === albumId)
   const g = useGuestLink(event)
   if (!regular.length) return <p className="text-[13px] text-ink-2">Make an album first (Photos tab → New album), then come back for its link.</p>

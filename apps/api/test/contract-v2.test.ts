@@ -1,6 +1,8 @@
 import { createExecutionContext, createMessageBatch, env, getQueueResult } from 'cloudflare:test'
 import { describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
 import { FEATURES } from '@frameline/shared'
+import { getDb, schema } from '../src/db/client'
 import worker from '../src/index'
 import type { PhotoJob } from '../src/env'
 import { call, expectProblem, freshIp, tokenFor, uniqueEmail } from './helpers'
@@ -94,7 +96,11 @@ describe('billing', () => {
   })
 
   it('changes plan with proration and updates usage', async () => {
-    const token = await newStudio() // starter · yearly, valid for 14 days
+    const token = await newStudio() // starter · yearly, on trial for 14 days
+    // A trial was never paid for, so it is worth nothing against a plan.
+    const st = schema.studios
+    const mine = eq(st.id, (await call('/v1/studio', { token })).json.id)
+    await getDb(env.DB).update(st).set({ onTrial: false }).where(mine).run()
     const r = await call('/v1/studio/plan', { token, body: { planId: 'pro', period: 'yearly' } })
     expect(r.status).toBe(200)
     // 14 of 365 days of Starter (₹8,490) ≈ ₹326 credit against Pro (₹38,490).

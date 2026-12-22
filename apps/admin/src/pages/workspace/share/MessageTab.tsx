@@ -3,7 +3,7 @@ import { Copy, MessageCircle } from 'lucide-react'
 import type { PhotoEvent, Studio } from '@frameline/shared'
 import { Button, Textarea } from '@frameline/ui'
 import { useCopy } from './LinkTab'
-import { DEFAULT_TEMPLATE, MAX_TEMPLATE, fillTemplate, loadTemplate, saveTemplate, variableValues, whatsappUrl, type Variable } from './message'
+import { DEFAULT_TEMPLATE, MAX_TEMPLATE, fillTemplate, loadTemplate, saveTemplate, templateFor, variableValues, whatsappUrl, type Variable } from './message'
 
 /**
  * Turns an edited, filled-in message back into a template: this event's name, link, PIN… become {placeholders},
@@ -23,11 +23,13 @@ export function useMessageTab(event: PhotoEvent, studio?: Studio): { body: React
   const copy = useCopy()
   const values = useMemo(() => variableValues(event, studio), [event, studio])
   const [template, setTemplate] = useState(loadTemplate)
-  const [text, setText] = useState(() => fillTemplate(template, values))
+  const hasPin = event.settings.access === 'link-pin'
+  const filled = (t: string) => fillTemplate(templateFor(event, t), values)
+  const [text, setText] = useState(() => filled(template))
   const [saved, setSaved] = useState(false)
   const editing = useRef(false)
   // Refill when the event's details change (e.g. a new PIN), unless mid-edit.
-  useEffect(() => { if (!editing.current) setText(fillTemplate(template, values)) }, [template, values])
+  useEffect(() => { if (!editing.current) setText(filled(template)) }, [template, values]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const onChange = (v: string) => {
     editing.current = true
@@ -35,17 +37,19 @@ export function useMessageTab(event: PhotoEvent, studio?: Studio): { body: React
     setSaved(false)
   }
   const commit = () => {
+    // Without a PIN here the wording has no {PIN}: saved for later events, their guests would be told none.
+    if (!hasPin) return
     editing.current = false
     const t = toTemplate(text, values)
     if (t !== template) { setTemplate(t); setSaved(saveTemplate(t)) }
   }
-  const reset = () => { setTemplate(DEFAULT_TEMPLATE); saveTemplate(DEFAULT_TEMPLATE); editing.current = false; setText(fillTemplate(DEFAULT_TEMPLATE, values)); setSaved(false) }
+  const reset = () => { setTemplate(DEFAULT_TEMPLATE); saveTemplate(DEFAULT_TEMPLATE); editing.current = false; setText(filled(DEFAULT_TEMPLATE)); setSaved(false) }
 
   const body = (
     <>
       <Textarea value={text} maxLength={MAX_TEMPLATE} onChange={(e) => onChange(e.target.value)} onBlur={commit} aria-label="Message to guests" className="min-h-[190px] text-[14px] leading-relaxed" />
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[12.5px] text-ink-3">{saved ? 'Saved. Your next events use this message.' : 'Edits here are saved for your next events.'}</span>
+        <span className="text-[12.5px] text-ink-3">{saved ? 'Saved. Your next events use this message.' : hasPin ? 'Edits here are saved for your next events.' : 'Edits here are for this event only.'}</span>
         <button type="button" onClick={reset} disabled={template === DEFAULT_TEMPLATE} className="min-h-[28px] text-[13px] font-bold text-accent-text hover:underline disabled:text-ink-3 disabled:no-underline">Reset to default</button>
       </div>
     </>

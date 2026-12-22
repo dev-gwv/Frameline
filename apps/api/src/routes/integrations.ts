@@ -54,7 +54,7 @@ async function claimsFrom(c: Context<AppEnv>, token: string | undefined, purpose
       ? new Unauthorized('This link from Studio AutoPilot has expired. Open it again.', 'partner_token_expired')
       : new Unauthorized('This link from Studio AutoPilot is not valid.', 'invalid_partner_token')
   }
-  await spendJti(c.env.KV, r.claims)
+  await spendJti(c.env, r.claims)
   // Every token carries what the company's plan covers here (services/sa-cover.ts); a studio set up already keeps
   // the latest. A studio made by this very call gets it from ensurePartnerStudio.
   if (r.claims.cover !== undefined) {
@@ -86,8 +86,11 @@ integrationRoutes.openapi(createRoute({
   }
   const db = getDb(c.env.DB)
   const user = await ensurePartnerUser(db, claims)
+  let studio: string | null
   try {
     await ensurePartnerStudio(db, claims, user)
+    // Someone in several studios lands in this company's, whichever they had open last.
+    studio = await linkedId(db, 'studio', claims.cid)
   } catch (err) {
     if (err instanceof AppError && err.code === 'partner_studio_not_set_up') return fail('sa_studio_not_set_up')
     throw err
@@ -95,7 +98,7 @@ integrationRoutes.openapi(createRoute({
   const { id: _id, ...tokens } = await issueSession(c, user)
   audit(c, 'auth.login', { type: 'user', id: user.id }, { method: STUDIO_AUTOPILOT, company: claims.cid }, user.id)
   const frag = new URLSearchParams({ access_token: tokens.accessToken, refresh_token: tokens.refreshToken, expires_in: String(tokens.expiresIn) })
-  return c.redirect(`${appUrl}/auth/callback?from=${encodeURIComponent(safePath(claims.to))}#${frag}`, 302)
+  return c.redirect(`${appUrl}/auth/callback?from=${encodeURIComponent(safePath(claims.to))}${studio ? `&studio=${encodeURIComponent(studio)}` : ''}#${frag}`, 302)
 })
 
 // ── A project's gallery ─────────────────────────────────────────────────────

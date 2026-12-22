@@ -116,7 +116,7 @@ export const EventSettings = z.object({
 }).openapi('EventSettings')
 
 export const EventHost = z.object({
-  id: Id, name: z.string().max(120), email: z.string().max(254), phone: z.string().max(40).optional(), role: z.enum(['client', 'host']),
+  id: Id, name: z.string().max(120), email: z.union([z.literal(''), z.email('Enter a valid email address').max(254)]), phone: z.string().max(40).optional(), role: z.enum(['client', 'host']),
   access: z.enum(['full', 'upload']).optional().openapi({ description: 'full = sees everything and changes settings; upload = only uploads. Default full.' }),
   status: z.enum(['invited', 'accepted']).optional().openapi({ description: 'Set by the server: invited until they open the gallery with that email/phone.' }),
   invitedAt: z.string().optional(),

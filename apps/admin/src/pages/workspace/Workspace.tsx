@@ -112,9 +112,9 @@ export default function Workspace() {
     const all = Array.from(list ?? [])
     const imgs = all.filter(isImage)
     if (!imgs.length) { if (all.length) toast.error('Those aren’t photos', 'Choose JPG, PNG, HEIC or WebP files.'); return }
-    setPendingFiles(imgs)
+    setPendingFiles(event.id, imgs)
     m.open('upload', uploadTarget ? { album: uploadTarget.id } : {})
-  }, [m, toast, uploadTarget?.id])
+  }, [m, toast, uploadTarget?.id, event.id])
   const [dragging, setDragging] = useState(false)
   useEffect(() => {
     let depth = 0

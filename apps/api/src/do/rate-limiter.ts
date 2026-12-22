@@ -22,11 +22,11 @@ export class RateLimiter extends DurableObject<Env> {
     const log = (this.log ??= (await this.ctx.storage.get<number[]>('log')) ?? []).filter((t) => t > now - windowMs)
     this.log = log
     if (log.length + cost > limit) {
-      const reset = Math.max(1, Math.ceil((log[0] + windowMs - now) / 1000))
+      const reset = Math.max(1, Math.ceil(((log[0] ?? now) + windowMs - now) / 1000))
       return { success: false, limit, remaining: Math.max(0, limit - log.length), reset }
     }
     for (let i = 0; i < cost; i++) log.push(now)
-    await this.ctx.storage.put('log', log)
+    await this.ctx.storage.put({ log, windowMs })
     const alarm = await this.ctx.storage.getAlarm()
     if (alarm === null) await this.ctx.storage.setAlarm(now + windowMs + 1000)
     return { success: true, limit, remaining: limit - log.length, reset: Math.max(1, Math.ceil((log[0] + windowMs - now) / 1000)) }
@@ -57,12 +57,13 @@ export class RateLimiter extends DurableObject<Env> {
   async alarm(): Promise<void> {
     const log = this.log ?? (await this.ctx.storage.get<number[]>('log')) ?? []
     const newest = log[log.length - 1] ?? 0
-    // Windows are at most a day; once the newest hit is older than that, everything has expired.
-    if (log.length === 0 || Date.now() - newest > 86_400_000) {
+    // Once the newest hit is older than the window, everything has expired (a day for logs from before it was kept).
+    const windowMs = (await this.ctx.storage.get<number>('windowMs')) ?? 86_400_000
+    if (log.length === 0 || Date.now() - newest > windowMs) {
       this.log = null
       await this.ctx.storage.deleteAll()
     } else {
-      await this.ctx.storage.setAlarm(Date.now() + 15 * 60_000)
+      await this.ctx.storage.setAlarm(newest + windowMs + 1000)
     }
   }
 }
