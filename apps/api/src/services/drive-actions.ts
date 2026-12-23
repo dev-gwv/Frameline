@@ -5,6 +5,7 @@ import type { AppEnv, Env } from '../env'
 import { getDb, schema } from '../db/client'
 import { AppError, NotFound, ValidationFailed } from '../lib/errors'
 import { newId, nowIso } from '../lib/ids'
+import { mapFew } from '../lib/in-parts'
 import { audit } from './audit'
 import { FOLDER_MIME, DriveFileMissing, accessToken, assertDriveConfigured, drivePickerOn, getFile, listChildren, requireConnection, type DriveFile } from './drive'
 import { importOut, notImportable, queueImport } from './drive-import'
@@ -19,7 +20,6 @@ import { coverFullMessage, coverOf } from './sa-cover'
 export const MAX_IMPORT_ITEMS = 5000
 const MAX_EXPAND_FILES = 5000
 const MAX_FOLDER_DEPTH = 3
-const LOOKUPS_AT_ONCE = 6
 
 type EventRow = typeof schema.events.$inferSelect
 
@@ -67,13 +67,9 @@ export async function expandPicked(env: Env, studioId: string, ids: string[]) {
     }
   }
   // Hundreds of picked photos are looked up a few at a time together: one by one took minutes.
-  const found: (DriveFile | null)[] = []
-  const wanted = [...new Set(ids)]
-  for (let i = 0; i < wanted.length; i += LOOKUPS_AT_ONCE) {
-    found.push(...await Promise.all(wanted.slice(i, i + LOOKUPS_AT_ONCE).map(async (id) => {
-      try { return await getFile(env, studioId, id) } catch (e) { if (e instanceof DriveFileMissing) return null; throw e }
-    })))
-  }
+  const found = await mapFew([...new Set(ids)], async (id) => {
+    try { return await getFile(env, studioId, id) } catch (e) { if (e instanceof DriveFileMissing) return null; throw e }
+  })
   for (const f of found) {
     if (items.length >= MAX_EXPAND_FILES) break
     if (!f) { unreadable++; continue }

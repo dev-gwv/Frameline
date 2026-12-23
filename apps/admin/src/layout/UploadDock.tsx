@@ -41,9 +41,9 @@ const Ctx = createContext<UploadCtx | null>(null)
 // A batch becomes real photos (status 'processing', queued for AI) only once ALL its files finish uploading --
 // this is also the most a page refresh/close can lose mid-upload, since the browser forgets picked files on
 // reload regardless of anything we do. Smaller batches mean more start/complete round trips (each is a small
-// JSON call, not the photo bytes themselves) in exchange for a smaller loss window; 2 is a deliberate balance,
-// not a magic number -- raise it if large bulk uploads (camera-sync, big Drive imports) show real overhead.
-const BATCH = 2
+// JSON call, not the photo bytes themselves) in exchange for a smaller loss window. 2 was too few: uploads into a
+// studio's Drive waited ~6 s a photo on the round trips (23 Dec).
+const BATCH = 4
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false
 const networkError = (e: unknown) => isOffline() || (e instanceof ApiError && e.code !== 'file_unreadable' && (e.status === 0 || e.code === 'network_error')) || e instanceof TypeError
 

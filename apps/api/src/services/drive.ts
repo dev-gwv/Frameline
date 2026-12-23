@@ -195,9 +195,25 @@ export async function ensureRootFolder(env: Env, studioId: string): Promise<stri
 type EventRow = Pick<typeof schema.events.$inferSelect, 'id' | 'studioId' | 'name' | 'date' | 'driveFolderId'>
 type AlbumRow = Pick<typeof schema.albums.$inferSelect, 'id' | 'name' | 'driveFolderId'>
 
-/** Frameline / <Event name> (<date>) / <Album>: the folder an album's originals go to, made when first needed. */
+const folderSeenKey = (albumFolder: string) => `drive:folder:${albumFolder}`
+/** The folder turned out to be gone: check with Google again next time. */
+export const forgetAlbumFolder = (env: Env, albumFolder: string) => env.KV.delete(folderSeenKey(albumFolder))
+
+/**
+ * Frameline / <Event name> (<date>) / <Album>: the folder an album's originals go to, made when first needed. Every
+ * few photos of an upload ask, and asking Google took 3-4 s each time, so a folder just seen is trusted for 5 minutes.
+ */
 export async function ensureAlbumFolder(env: Env, ev: EventRow, album: AlbumRow): Promise<string> {
   const db = getDb(env.DB)
+  if (ev.driveFolderId && album.driveFolderId) {
+    if (await env.KV.get(folderSeenKey(album.driveFolderId)) === ev.driveFolderId) return album.driveFolderId
+    const look = (id: string) => getFile(env, ev.studioId, id).catch((e) => { if (e instanceof DriveFileMissing) return null; throw e })
+    const [event, own] = await Promise.all([look(ev.driveFolderId), look(album.driveFolderId)])
+    if (event && !event.trashed && own && !own.trashed && own.parents?.includes(ev.driveFolderId)) {
+      await env.KV.put(folderSeenKey(album.driveFolderId), ev.driveFolderId, { expirationTtl: 300 })
+      return album.driveFolderId
+    }
+  }
   let eventFolder = ev.driveFolderId
   if (!eventFolder || !(await folderAlive(env, ev.studioId, eventFolder))) {
     const root = await ensureRootFolder(env, ev.studioId)

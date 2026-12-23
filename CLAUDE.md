@@ -163,12 +163,15 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   original is read through `openOriginal()` (`services/originals.ts`), falling back to the web copy
   (`X-Frameline-Fallback: web-copy`). Processing uses the web copy (`webOnly`). Deleting in Frameline leaves Drive alone.
 - **Big Drive picks** (23 Dec, a client's complaint): of 28 client studios with Drive connected only 4 had imported, at
-  most exactly 50 photos and never a folder. Likely: Google's window selects only the photos it has loaded, and with
-  `drive.file` a picked folder may list nothing (or only files picked before). Not yet confirmed in the real picker.
+  most exactly 50 photos and never a folder. Confirmed live: with `drive.file` a picked
+  folder lists nothing (or only files picked before).
   Now: a closed folder has an **Open** button (picker `setParent`), **Add more photos** adds to the same import,
   `unreadable` counts files Google refused, picks over 500 go in parts. Studio AutoPilot has its own copy of the
   picker (`apps/web/src/features/gallery/drive-picker.ts`, `DriveImport.tsx`) without these.
 - New photo rows go through `addPhotos()` (`services/add-photos.ts`): uploads, imports and Drive uploads share it.
+- **Uploads into Drive** took ~6 s a photo (three folder checks at Google before every two photos): an album folder just
+  seen is trusted for 5 minutes in KV (`drive:folder:<id>`), Google calls run 6 at a time (`lib/in-parts.ts`), and the
+  studio app sends 4 photos a round (`BATCH`, UploadDock).
 - Test page: `/drive-test.html` on the admin site (folder listing, thumbnail size, browser upload to Drive).
 - **Drive is a main action, never only in a ⋯ menu** (owner, 29 Oct). Where it shows (all hidden while the server
   switch is off): event header "From Drive" next to Upload; empty event / empty album; Upload dialog; Home "Import

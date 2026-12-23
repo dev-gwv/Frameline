@@ -66,6 +66,10 @@ function fakeGoogle(o: { files?: FakeFile[]; refresh?: 'ok' | 'invalid_grant'; g
     if (url.href.startsWith('https://oauth2.googleapis.com/revoke')) return new Response('')
     if (url.href.startsWith('https://openidconnect.googleapis.com/v1/userinfo')) return json({ sub: 'g-1', email: 'aarav@northlight.in' })
     if (url.hostname === 'lh3.googleusercontent.com') return new Response(WEB, { headers: { 'content-type': 'image/jpeg' } })
+    if (url.pathname === '/upload/drive/v3/files' && method === 'POST') {
+      const parent = (JSON.parse(String(init.body)) as { parents?: string[] }).parents?.[0]
+      if (parent && !files.has(parent)) return json({ error: { code: 404, errors: [{ reason: 'notFound' }] } }, 404)
+    }
     if (url.pathname === '/upload/drive/v3/files' && method === 'POST') return new Response(null, { status: 200, headers: { location: `https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=up${++n}` } })
     if (url.pathname === '/drive/v3/files' && method === 'POST') {
       const body = JSON.parse(String(init.body)) as { name: string; parents?: string[] }
@@ -364,6 +368,27 @@ describe('originals kept in the studio’s Drive', () => {
     g.files.set('someOtherFile01', { id: 'someOtherFile01', name: 'X.JPG', mimeType: 'image/jpeg', size: 10, parents: ['elsewhere'] })
     const done = await call(`/v1/events/ev_riya/uploads/${start.json.uploadId}/complete`, { token: owner, body: { files: [{ photoId: start.json.files[0].photoId, driveFileId: 'someOtherFile01' }] } })
     expect(done.json.items).toEqual([])
+  })
+
+  it('asks Google about the album folder once per few minutes, and makes it again when it is gone', async () => {
+    await connectStudio()
+    const g = fakeGoogle()
+    const album = await anAlbum()
+    await call('/v1/events/ev_riya/originals', { method: 'PUT', token: await tokenFor('owner'), body: { in: 'drive' } })
+    const begin = async (n: number) => call('/v1/events/ev_riya/uploads', { token: await tokenFor('editor'), body: { albumId: album.id, quality: 'web', files: [0, 1, 2].map((i) => ({ filename: `F${n}_${i}.jpg`, size: 10, contentType: 'image/jpeg' })) } })
+    const looks = () => g.calls.filter((c) => /^GET .*\/drive\/v3\/files\//.test(c)).length
+    expect((await begin(1)).status).toBe(201)
+    await begin(2)
+    const before = looks()
+    const third = await begin(3)
+    expect(third.status).toBe(201)
+    expect(new Set(third.json.files.map((f: { driveUploadUrl: string }) => f.driveUploadUrl)).size).toBe(3)
+    expect(looks()).toBe(before)
+    // Deleted in Drive meanwhile: Google refuses the upload, so the folder is made again.
+    const old = (await anAlbum()).driveFolderId!
+    g.files.delete(old)
+    expect((await begin(4)).status).toBe(201)
+    expect((await anAlbum()).driveFolderId).not.toBe(old)
   })
 
   it('new events keep originals in Drive when the studio says so', async () => {

@@ -21,7 +21,8 @@ import { emit } from '../services/realtime'
 import { queuePartnerNotice } from '../services/partner-notify'
 import { addPhotos, showOnceWebCopy, type StoredFile } from '../services/add-photos'
 import { openOriginal } from '../services/originals'
-import { DriveFileMissing, ensureAlbumFolder, getFile, startResumableUpload } from '../services/drive'
+import { mapFew } from '../lib/in-parts'
+import { DriveFileMissing, ensureAlbumFolder, forgetAlbumFolder, getFile, startResumableUpload } from '../services/drive'
 import { background } from '../lib/http'
 import {
   PART_SIZE, PRESIGN_TTL_SEC, abortMultipart, completeMultipart, createMultipart, objectKey, presignPart, uploadMode, type UploadMode,
@@ -51,7 +52,12 @@ export async function createUploadSession(c: Context<AppEnv>, a: {
   const origin = (c.env.API_PUBLIC_URL || new URL(c.req.url).origin).replace(/\/$/, '')
   const records: UploadFileRecord[] = []
   const out: z.infer<typeof UploadSession>['files'] = []
-  for (const f of input.files) {
+  // The key names where the web copy goes (…/renditions/2048.jpg); the original itself never enters R2.
+  const appOrigin = c.req.header('origin') ?? new URL(c.env.APP_URL).origin
+  const driveUrls = a.drive
+    ? await mapFew(input.files, async (f) => (f.url || f.external ? '' : startResumableUpload(c.env, m.studioId, { name: f.filename, mimeType: f.contentType, size: f.size, parentId: a.drive!.parentId, origin: appOrigin })))
+    : []
+  for (const [i, f] of input.files.entries()) {
     const photoId = newId('ph')
     if (f.url || f.external) {
       records.push({ photoId, filename: f.filename, size: f.size, contentType: f.contentType, key: null, multipartId: null, partSize: 0, partCount: 0, width: f.width, height: f.height, capturedAt: f.capturedAt, url: f.url })
@@ -60,9 +66,7 @@ export async function createUploadSession(c: Context<AppEnv>, a: {
     }
     const key = objectKey(m.studioId, ev.id, photoId, f.filename)
     if (mode === 'drive') {
-      // The key names where the web copy goes (…/renditions/2048.jpg); the original itself never enters R2.
-      const appOrigin = c.req.header('origin') ?? new URL(c.env.APP_URL).origin
-      const driveUploadUrl = await startResumableUpload(c.env, m.studioId, { name: f.filename, mimeType: f.contentType, size: f.size, parentId: a.drive!.parentId, origin: appOrigin })
+      const driveUploadUrl = driveUrls[i]
       records.push({ photoId, filename: f.filename, size: f.size, contentType: f.contentType, key, multipartId: null, partSize: 0, partCount: 0, width: f.width, height: f.height, capturedAt: f.capturedAt, driveParentId: a.drive!.parentId })
       out.push({ photoId, filename: f.filename, key, parts: [], driveUploadUrl })
       continue
@@ -104,6 +108,10 @@ export async function completeUploadSession(c: Context<AppEnv>, a: {
   if (unknown.length) throw new ValidationFailed(unknown.map((pid) => ({ field: 'files', in: 'body' as const, message: `Photo ${pid} is not part of this upload`, code: 'unknown_photo' })))
 
   const done: StoredFile[] = []
+  const inDrive = new Map(await mapFew(up.files.filter((f) => f.driveParentId && wanted.get(f.photoId)?.driveFileId), async (f) => {
+    const file = await getFile(c.env, up.studioId, wanted.get(f.photoId)!.driveFileId!).catch((e) => { if (e instanceof DriveFileMissing) return null; throw e })
+    return [f.photoId, file] as const
+  }))
   for (const f of up.files) {
     const sent = wanted.get(f.photoId)
     if (!sent) {
@@ -113,7 +121,8 @@ export async function completeUploadSession(c: Context<AppEnv>, a: {
     if (f.driveParentId) {
       // The browser uploaded straight to Drive: the file must be there, in the album's folder, no bigger than declared.
       if (!sent.driveFileId) continue
-      const file = await getFile(c.env, up.studioId, sent.driveFileId).catch((e) => { if (e instanceof DriveFileMissing) return null; throw e })
+      const file = inDrive.get(f.photoId)
+      if (!file || file.trashed) await forgetAlbumFolder(c.env, f.driveParentId)
       if (!file || file.trashed || !file.parents?.includes(f.driveParentId) || Number(file.size ?? 0) > f.size) continue
       done.push({ ...f, url: undefined, size: Number(file.size ?? f.size), storage: 'drive', driveFileId: file.id })
       continue
@@ -228,9 +237,15 @@ uploadRoutes.openapi(createRoute({
   const drive = ev.originalsIn === 'drive' && !guestUpload && input.files.some((f) => !f.url && !f.external)
     ? { parentId: await ensureAlbumFolder(c.env, ev, album) }
     : undefined
-  const session = await createUploadSession(c, {
+  const open = (to: typeof drive) => createUploadSession(c, {
     studioId: m.studioId, eventId: ev.id, albumId: album.id, userId: me.id, quality: input.quality, files: input.files,
-    options: { source, uploadedBy: input.uploadedBy, watermark: input.watermark, fast: input.fast }, drive,
+    options: { source, uploadedBy: input.uploadedBy, watermark: input.watermark, fast: input.fast }, drive: to,
+  })
+  const session = await open(drive).catch(async (e) => {
+    // The folder was deleted since it was last looked at: make it again.
+    if (!drive || !(e instanceof DriveFileMissing)) throw e
+    await forgetAlbumFolder(c.env, drive.parentId)
+    return open({ parentId: await ensureAlbumFolder(c.env, ev, album) })
   })
   return c.json(session, 201)
 })
