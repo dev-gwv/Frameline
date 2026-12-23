@@ -284,7 +284,7 @@ gallery 6C45B68, PIN 5751, 8 photos). Demo recordings (GIFs, not committed): `do
 30 Oct, Studio AutoPilot live test: the owner's Studio AutoPilot company is now linked to "Harsh Solanki's Studio";
 galleries made from its test projects "QA Test Project" (Drive on, 8 photos imported from the Drive test folder)
 and "QA Test Enquiry project" (Drive off, empty). Screenshots: `docs/demo/studio-autopilot-drive/`.
-23 Dec: event "Claude QA - Drive 120" (`ev_j6cg4jdbvjj4`, PIN 5283, full-size photos in the owner's Drive, 120 + 32 generated
+23 Dec: event "Claude QA - Drive 120" (`ev_j6cg4jdbvjj4`, PIN 5283, full-size photos in the owner's Drive, 120 + 62 generated
 photos), and the 120 imported into the QA event's album "From Google Drive".
 
 ## Session log
