@@ -697,6 +697,8 @@ export interface DriveExpandResult {
   items: DriveItem[]
   /** Picked folders whose contents Google won't let Frameline list: pick the photos inside them instead. */
   closedFolders: { id: string; name: string }[]
+  /** Picked files Google wouldn't let Frameline open at all. */
+  unreadable: number
 }
 
 export interface DriveImportInput {

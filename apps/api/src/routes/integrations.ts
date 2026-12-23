@@ -346,7 +346,7 @@ integrationRoutes.openapi(createRoute({
   method: 'post', path: '/integrations/studioautopilot/drive/expand', tags: ['Integrations'], summary: 'List what picked Drive items hold',
   description: 'The same answer as the admin app\'s POST /drive/expand: each picked file, and every file inside each picked folder (three levels) with its folder path.',
   request: { body: body(z.object({ ids: z.array(z.string().regex(/^[\w-]{10,200}$/)).min(1).max(500) })) },
-  responses: { 200: json(z.object({ items: z.array(DriveItemSchema), closedFolders: z.array(z.object({ id: z.string(), name: z.string() })) })), ...problems(401, 409, 422, 501, 503) },
+  responses: { 200: json(z.object({ items: z.array(DriveItemSchema), closedFolders: z.array(z.object({ id: z.string(), name: z.string() })), unreadable: z.number().int() })), ...problems(401, 409, 422, 501, 503) },
 }), async (c) => {
   const claims = await claimsFrom(c, bearerOf(c), 'api')
   return c.json(await expandPicked(c.env, await partnerStudioId(c, claims), c.req.valid('json').ids), 200)

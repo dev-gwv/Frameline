@@ -231,7 +231,16 @@ describe('importing from Google Drive', () => {
     await connectStudio()
     fakeGoogle({ files: [{ id: 'folderClosed0001', name: 'Haldi', mimeType: 'application/vnd.google-apps.folder' }] })
     const r = await call('/v1/drive/expand', { token: await tokenFor('editor'), body: { ids: ['folderClosed0001'] } })
-    expect(r.json).toEqual({ items: [], closedFolders: [{ id: 'folderClosed0001', name: 'Haldi' }] })
+    expect(r.json).toEqual({ items: [], closedFolders: [{ id: 'folderClosed0001', name: 'Haldi' }], unreadable: 0 })
+  })
+
+  it('names a closed folder inside a picked one, and counts picked files Google won’t open', async () => {
+    await connectStudio()
+    fakeGoogle({ files: [...pickedFiles(), { id: 'folderInside0001', name: 'Candids', mimeType: 'application/vnd.google-apps.folder', parents: ['folderReception01'] }] })
+    const r = await call('/v1/drive/expand', { token: await tokenFor('editor'), body: { ids: ['folderReception01', 'fileNotAllowed01', 'fileNotAllowed02', 'fileNotAllowed02'] } })
+    expect(r.json.items).toHaveLength(3)
+    expect(r.json.closedFolders).toEqual([{ id: 'folderInside0001', name: 'Reception/Candids' }])
+    expect(r.json.unreadable).toBe(2)
   })
 
   it('copies picked photos into the event as real photos, once, and counts them on the plan', async () => {

@@ -162,6 +162,12 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   `photos.storage = 'drive'`: `r2Key` still names the would-be path so the web copy and signatures work; the
   original is read through `openOriginal()` (`services/originals.ts`), falling back to the web copy
   (`X-Frameline-Fallback: web-copy`). Processing uses the web copy (`webOnly`). Deleting in Frameline leaves Drive alone.
+- **Big Drive picks** (23 Dec, a client's complaint): of 28 client studios with Drive connected only 4 had imported, at
+  most exactly 50 photos and never a folder. Likely: Google's window selects only the photos it has loaded, and with
+  `drive.file` a picked folder may list nothing (or only files picked before). Not yet confirmed in the real picker.
+  Now: a closed folder has an **Open** button (picker `setParent`), **Add more photos** adds to the same import,
+  `unreadable` counts files Google refused, picks over 500 go in parts. Studio AutoPilot has its own copy of the
+  picker (`apps/web/src/features/gallery/drive-picker.ts`, `DriveImport.tsx`) without these.
 - New photo rows go through `addPhotos()` (`services/add-photos.ts`): uploads, imports and Drive uploads share it.
 - Test page: `/drive-test.html` on the admin site (folder listing, thumbnail size, browser upload to Drive).
 - **Drive is a main action, never only in a ⋯ menu** (owner, 29 Oct). Where it shows (all hidden while the server
@@ -188,6 +194,8 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   secrets `PROCESSOR_URL` + `PROCESSOR_TOKEN` set (`/health` → `processor: http`); `AI_FEATURES` still "off".
   Update: `cd /root/frameline && git pull && docker compose -p frameline-processor -f apps/processor/docker-compose.vps.yml up -d --build`
   (not automatic: CI doesn't deploy it). Image is 3.3 GB (worth slimming).
+- **R2 refuses the processor over IPv6** (its key is locked to the VPS's IPv4): 59 photos got 403 since 14 Nov, all
+  recovered on retry. `src/index.ts` now forces IPv4 (live only after the rebuild above).
 - Load limits: the photo queue has `max_concurrency: 2`; the processor's `Limiter` runs 2 photos at once with 20
   waiting (`PROCESSOR_MAX_JOBS`, `PROCESSOR_MAX_WAITING`), then answers 503 `{"error":"busy"}`; the API re-queues a
   busy photo as a fresh message (never spends its retries); other 503s count as an outage

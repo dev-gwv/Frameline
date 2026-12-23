@@ -47,15 +47,22 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
   const running = (imports.data ?? []).filter((i) => i.status === 'running')
   const past = (imports.data ?? []).filter((i) => i.status !== 'running')
 
-  const expand = async (ids: string[]) => {
+  /** Adds to what's already picked (Google's window holds one folder at a time). `folder`: photos picked inside it. */
+  const expand = async (ids: string[], folder?: { id: string; name: string }) => {
     if (!ids.length) return
-    setPicked(await api.expandDriveItems(ids))
-    setNames({})
+    const got = await api.expandDriveItems(ids)
+    const items = folder ? got.items.map((i) => ({ ...i, folderPath: i.folderPath ?? folder.name })) : got.items
+    setPicked((cur) => {
+      const had = new Set(cur?.items.map((i) => i.id))
+      const closed = new Map([...(cur?.closedFolders ?? []), ...got.closedFolders].map((f) => [f.id, f]))
+      if (folder && got.items.length) closed.delete(folder.id)
+      return { items: [...(cur?.items ?? []), ...items.filter((i) => !had.has(i.id))], closedFolders: [...closed.values()], unreadable: (cur?.unreadable ?? 0) + got.unreadable }
+    })
   }
   // Google's picker is its own window on top of the page. While it shows, this dialog steps aside: an open dialog
   // makes everything outside it unclickable (the picker included) and closes on the first click outside it.
   const [inPicker, setInPicker] = useState(false)
-  const choose = async () => {
+  const choose = async (folder?: { id: string; name: string }) => {
     // Inside Studio AutoPilot: Google's picker won't run in a frame, so this window opens in a signed-in tab. Asked
     // straight away, while the click still lets Studio AutoPilot open a tab.
     if (API_URL && openOutside(`/events/${event.id}?modal=import`)) { onOpenChange(false); toast.success('Opened in a new tab', 'Pick from Google Drive there. Imports show here as they run.'); return }
@@ -64,8 +71,8 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
       const cfg = await api.getDrivePicker()
       if (cfg.accessToken === 'sample') { setSample([]); return }
       setInPicker(true)
-      const ids = await pickFromDrive(cfg).finally(() => setInPicker(false))
-      await expand(ids)
+      const ids = await pickFromDrive(cfg, folder).finally(() => setInPicker(false))
+      await expand(ids, folder)
     } catch (e) {
       toast.error('Couldn’t open Google Drive', errorMessage(e))
     } finally {
@@ -129,7 +136,8 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
   return (
     <Modal open={open && !inPicker} onOpenChange={onOpenChange} title="Import from Google Drive" width={620}
       footer={tab === 'new' && picked ? <>
-        <Button variant="ghost" onClick={() => setPicked(null)}>Back</Button>
+        <Button variant="ghost" onClick={() => { setPicked(null); setNames({}) }}>Start again</Button>
+        <Button loading={choosing} onClick={() => void choose()}>Add more photos</Button>
         <Button variant="primary" loading={begin.isPending} disabled={toImport <= 0 || over > 0} onClick={() => begin.mutate(undefined)}>Import {photosLabel(toImport)}</Button>
       </> : undefined}>
       <TabBar<Tab> value={tab} onChange={setTab} className="-mt-1" tabs={[
@@ -152,6 +160,7 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
             <b className="block text-[14px]">Pick folders or photos in your Drive</b>
             <span className="text-[12.5px] text-ink-2">
               Each folder becomes an album. You can rename them before importing.
+              {' '}Selecting photos inside a folder? Scroll to the last one before you press Ctrl+A: Google only selects the photos it has already loaded.
               {into && <> Photos you pick one by one go into <b className="text-ink">{into.name}</b>.</>}
             </span>
           </div>
@@ -159,7 +168,7 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
         </div>
       )}
 
-      {tab === 'new' && !picked && sample !== null && (
+      {tab === 'new' && sample !== null && (
         <div className="flex flex-col gap-2 rounded-[10px] border border-line px-3.5 py-3">
           <b className="text-[13.5px]">Sample Drive</b>
           <p className="text-[12px] text-ink-3">With sample data this stands in for Google’s picker.</p>
@@ -185,7 +194,7 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
               <b className="text-[13.5px]">What will come in</b>
               <span className="text-[12.5px] text-ink-3 tnum">{groups.length} album{groups.length === 1 ? '' : 's'} · {photosLabel(toImport)}</span>
             </div>
-            {groups.length === 0 ? <p className="mt-2 text-[13px] text-ink-2">No photos Frameline can import in what you picked.</p> : (
+            {groups.length === 0 ? <p className="mt-2 text-[13px] text-ink-2">{picked.closedFolders.length ? 'Nothing yet: open the folder below and select its photos.' : 'No photos Frameline can import in what you picked.'}</p> : (
               <ul className="mt-2 flex flex-col gap-2">
                 {groups.map((g) => (
                   <li key={g.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 text-[13px] sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1.3fr)_3.5rem]">
@@ -206,9 +215,18 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
             )}
           </div>
           {picked.closedFolders.length > 0 && (
-            <p className="rounded-[10px] bg-warn-soft px-3 py-2.5 text-[12.5px] text-warn">
-              Google didn’t let Frameline look inside {picked.closedFolders.map((f) => `“${f.name}”`).join(', ')}. Press Back, choose from Google Drive again, open the folder and select the photos in it (Ctrl+A selects them all).
-            </p>
+            <div className="flex flex-col gap-2 rounded-[10px] bg-warn-soft px-3 py-2.5 text-[12.5px] text-warn">
+              <span>Google shows Frameline only the photos you select, not whole folders. Open each folder here, scroll to the last photo, press Ctrl+A, then Select.</span>
+              <span className="flex flex-wrap gap-2">
+                {picked.closedFolders.map((f) => <Button key={f.id} size="sm" loading={choosing} onClick={() => void choose(f)}><Folder size={13} /> Open {f.name}</Button>)}
+              </span>
+            </div>
+          )}
+          {picked.unreadable > 0 && (
+            <p className="rounded-[10px] bg-warn-soft px-3 py-2.5 text-[12.5px] text-warn">Google didn’t let Frameline open {photosLabel(picked.unreadable)} you picked. Press Add more photos and select them again.</p>
+          )}
+          {picked.items.some((i) => i.folderPath) && picked.closedFolders.length === 0 && (
+            <p className="text-[12.5px] text-ink-2">Fewer photos than you expected? Press Add more photos, open the folder and select them there.</p>
           )}
           <RadioCardGroup<'web' | 'original'> label="Quality" columns={2} value={quality} onChange={setQuality} options={[
             { value: 'web', title: 'Standard', description: 'Counts as 1 photo each' },

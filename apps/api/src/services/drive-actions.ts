@@ -19,6 +19,7 @@ import { coverFullMessage, coverOf } from './sa-cover'
 export const MAX_IMPORT_ITEMS = 5000
 const MAX_EXPAND_FILES = 5000
 const MAX_FOLDER_DEPTH = 3
+const LOOKUPS_AT_ONCE = 6
 
 type EventRow = typeof schema.events.$inferSelect
 
@@ -52,9 +53,11 @@ export async function expandPicked(env: Env, studioId: string, ids: string[]) {
   const items: DriveItem[] = []
   const closedFolders: { id: string; name: string }[] = []
   const seen = new Set<string>()
+  let unreadable = 0
   const walk = async (folder: DriveFile, path: string, depth: number) => {
     const children = await listChildren(env, studioId, folder.id, MAX_EXPAND_FILES - items.length)
-    if (!children.length && depth === 0) { closedFolders.push({ id: folder.id, name: folder.name }); return }
+    // An empty answer means the folder is empty or Google won't show it; at any depth the studio is told, not left short.
+    if (!children.length) { closedFolders.push({ id: folder.id, name: path }); return }
     for (const ch of children) {
       if (items.length >= MAX_EXPAND_FILES) return
       if (ch.mimeType === FOLDER_MIME) { if (depth < MAX_FOLDER_DEPTH) await walk(ch, `${path}/${ch.name}`, depth + 1); continue }
@@ -63,14 +66,21 @@ export async function expandPicked(env: Env, studioId: string, ids: string[]) {
       items.push(itemOf(ch, path))
     }
   }
-  for (const id of ids) {
+  // Hundreds of picked photos are looked up a few at a time together: one by one took minutes.
+  const found: (DriveFile | null)[] = []
+  const wanted = [...new Set(ids)]
+  for (let i = 0; i < wanted.length; i += LOOKUPS_AT_ONCE) {
+    found.push(...await Promise.all(wanted.slice(i, i + LOOKUPS_AT_ONCE).map(async (id) => {
+      try { return await getFile(env, studioId, id) } catch (e) { if (e instanceof DriveFileMissing) return null; throw e }
+    })))
+  }
+  for (const f of found) {
     if (items.length >= MAX_EXPAND_FILES) break
-    let f: DriveFile
-    try { f = await getFile(env, studioId, id) } catch (e) { if (e instanceof DriveFileMissing) continue; throw e }
+    if (!f) { unreadable++; continue }
     if (f.mimeType === FOLDER_MIME) await walk(f, f.name, 0)
     else if (!seen.has(f.id)) { seen.add(f.id); items.push(itemOf(f)) }
   }
-  return { items, closedFolders }
+  return { items, closedFolders, unreadable }
 }
 
 /**

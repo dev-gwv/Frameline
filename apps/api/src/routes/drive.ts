@@ -207,7 +207,7 @@ driveRoutes.openapi(createRoute({
   description: 'For each picked file: the file. For each picked folder: every file inside, down to three levels, with its folder path (each folder becomes an album). Google may not let Frameline list a picked folder’s contents (scope drive.file); those come back in `closedFolders`, and the studio picks the photos inside instead.',
   security, middleware: [requireStudio('editor', 'import from Google Drive')] as const,
   request: { body: body(z.object({ ids: z.array(z.string().regex(/^[\w-]{10,200}$/)).min(1).max(500) })) },
-  responses: { 200: json(z.object({ items: z.array(DriveItemSchema), closedFolders: z.array(z.object({ id: z.string(), name: z.string() })) })), ...problems(401, 403, 409, 422, 501, 503) },
+  responses: { 200: json(z.object({ items: z.array(DriveItemSchema), closedFolders: z.array(z.object({ id: z.string(), name: z.string() })), unreadable: z.number().int() })), ...problems(401, 403, 409, 422, 501, 503) },
 }), async (c) => c.json(await expandPicked(c.env, membershipOf(c).studioId, c.req.valid('json').ids), 200))
 
 export const DriveImportSchema = z.object({

@@ -3,7 +3,8 @@ import type { DrivePickerConfig } from '@frameline/shared'
 /**
  * Google's own file picker (Google Picker API), opened in the studio's browser with a drive.file token from
  * GET /v1/drive/picker. Picking a file or folder is what lets Frameline read it. Resolves with the picked ids
- * (empty when the studio closes it).
+ * (empty when the studio closes it). `folder` opens it inside that folder, showing only its photos: Google doesn't
+ * always let an app list a folder that was picked, but photos picked one by one always work.
  */
 
 interface PickerDoc { id: string; name?: string; mimeType?: string }
@@ -15,6 +16,7 @@ interface PickerBuilder {
   setDeveloperKey(k: string): PickerBuilder
   setAppId(id: string): PickerBuilder
   setTitle(t: string): PickerBuilder
+  setMaxItems?(n: number): PickerBuilder
   setCallback(cb: (d: PickerData) => void): PickerBuilder
   build(): { setVisible(v: boolean): void }
 }
@@ -46,24 +48,26 @@ function loadPicker(): Promise<GooglePicker> {
   return loading
 }
 
-export async function pickFromDrive(cfg: DrivePickerConfig): Promise<string[]> {
+export async function pickFromDrive(cfg: DrivePickerConfig, folder?: { id: string; name: string }): Promise<string[]> {
   const picker = await loadPicker()
   return new Promise((resolve) => {
     const view = new picker.DocsView(picker.ViewId.DOCS)
     view.setIncludeFolders(true)
-    view.setSelectFolderEnabled(true)
+    view.setSelectFolderEnabled(!folder)
     view.setMimeTypes(MIME)
+    if (folder) view.setParent?.(folder.id)
     let builder = new picker.PickerBuilder()
       .addView(view)
       .enableFeature(picker.Feature.MULTISELECT_ENABLED)
       .enableFeature(picker.Feature.SUPPORT_DRIVES)
-      .setTitle('Pick folders or photos to import')
+      .setTitle(folder ? `Select the photos in ${folder.name}` : 'Pick folders or photos to import')
       .setOAuthToken(cfg.accessToken)
       .setDeveloperKey(cfg.apiKey)
       .setCallback((d) => {
         if (d.action === picker.Action.PICKED) resolve((d.docs ?? []).map((doc) => doc.id))
         else if (d.action === picker.Action.CANCEL) resolve([])
       })
+    if (builder.setMaxItems) builder = builder.setMaxItems(5000)
     if (cfg.appId) builder = builder.setAppId(cfg.appId)
     builder.build().setVisible(true)
   })

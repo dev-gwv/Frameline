@@ -2150,7 +2150,7 @@ export function createMockApi(persist?: Persistence, opts: { latency?: number } 
           })
         }
       }
-      return { items, closedFolders: [] }
+      return { items, closedFolders: [], unreadable: 0 }
     },
     async startDriveImport(eventId, input) {
       await wait(latency)

@@ -784,7 +784,17 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
     updateDrive: (patch) => request<DriveStatus>('PATCH', '/v1/drive', { body: { defaultForNewEvents: patch.defaultForNewEvents } }),
     disconnectDrive: () => request<void>('DELETE', '/v1/drive'),
     getDrivePicker: () => get<DrivePickerConfig>('/v1/drive/picker'),
-    expandDriveItems: (ids) => request<DriveExpandResult>('POST', '/v1/drive/expand', { body: { ids } }),
+    // The server takes 500 ids a call and looks each one up: big picks go in parts.
+    expandDriveItems: async (ids) => {
+      const all: DriveExpandResult = { items: [], closedFolders: [], unreadable: 0 }
+      for (let i = 0; i < ids.length; i += 200) {
+        const part = await request<DriveExpandResult>('POST', '/v1/drive/expand', { body: { ids: ids.slice(i, i + 200) } })
+        all.items.push(...part.items)
+        all.closedFolders.push(...part.closedFolders)
+        all.unreadable += part.unreadable ?? 0
+      }
+      return all
+    },
     startDriveImport: (eventId, input) => request<DriveImport>('POST', `/v1/events/${enc(eventId)}/drive-imports`, { body: input, idempotent: true }),
     listDriveImports: async (eventId) => (await get<{ items: DriveImport[] }>(`/v1/events/${enc(eventId)}/drive-imports`)).items,
     cancelDriveImport: (id) => request<DriveImport>('DELETE', `/v1/drive-imports/${enc(id)}`),
