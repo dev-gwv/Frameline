@@ -160,7 +160,7 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
             <b className="block text-[14px]">Pick folders or photos in your Drive</b>
             <span className="text-[12.5px] text-ink-2">
               Each folder becomes an album. You can rename them before importing.
-              {' '}Selecting photos inside a folder? Scroll to the last one before you press Ctrl+A: Google only selects the photos it has already loaded.
+              {' '}Selecting a whole folder of photos? Click one photo, press the End key until you reach the last one, then Ctrl+A: Google loads 50 at a time and only selects what it has loaded.
               {into && <> Photos you pick one by one go into <b className="text-ink">{into.name}</b>.</>}
             </span>
           </div>
@@ -216,7 +216,7 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
           </div>
           {picked.closedFolders.length > 0 && (
             <div className="flex flex-col gap-2 rounded-[10px] bg-warn-soft px-3 py-2.5 text-[12.5px] text-warn">
-              <span>Google shows Frameline only the photos you select, not whole folders. Open each folder here, scroll to the last photo, press Ctrl+A, then Select.</span>
+              <span>Google shows Frameline only the photos you select, not whole folders. Open each folder here, click one photo, press End until you reach the last one, then Ctrl+A and Select.</span>
               <span className="flex flex-wrap gap-2">
                 {picked.closedFolders.map((f) => <Button key={f.id} size="sm" loading={choosing} onClick={() => void choose(f)}><Folder size={13} /> Open {f.name}</Button>)}
               </span>

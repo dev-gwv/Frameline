@@ -164,7 +164,8 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   (`X-Frameline-Fallback: web-copy`). Processing uses the web copy (`webOnly`). Deleting in Frameline leaves Drive alone.
 - **Big Drive picks** (23 Dec, a client's complaint): of 28 client studios with Drive connected only 4 had imported, at
   most exactly 50 photos and never a folder. Confirmed live: with `drive.file` a picked
-  folder lists nothing (or only files picked before).
+  folder lists nothing (or only files picked before), and Ctrl+A in Google's window takes only what it has loaded, 50 at a time: click a
+  photo, press End until the last one, then Ctrl+A (120 of 120 selected).
   Now: a closed folder has an **Open** button (picker `setParent`), **Add more photos** adds to the same import,
   `unreadable` counts files Google refused, picks over 500 go in parts. Studio AutoPilot has its own copy of the
   picker (`apps/web/src/features/gallery/drive-picker.ts`, `DriveImport.tsx`) without these.
@@ -282,6 +283,8 @@ gallery 6C45B68, PIN 5751, 8 photos). Demo recordings (GIFs, not committed): `do
 30 Oct, Studio AutoPilot live test: the owner's Studio AutoPilot company is now linked to "Harsh Solanki's Studio";
 galleries made from its test projects "QA Test Project" (Drive on, 8 photos imported from the Drive test folder)
 and "QA Test Enquiry project" (Drive off, empty). Screenshots: `docs/demo/studio-autopilot-drive/`.
+23 Dec: event "Claude QA - Drive 120" (`ev_j6cg4jdbvjj4`, PIN 5283, full-size photos in the owner's Drive, 120 + 32 generated
+photos), and the 120 imported into the QA event's album "From Google Drive".
 
 ## Session log
 
