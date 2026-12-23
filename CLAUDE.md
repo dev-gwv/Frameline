@@ -172,7 +172,8 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
 - New photo rows go through `addPhotos()` (`services/add-photos.ts`): uploads, imports and Drive uploads share it.
 - **Uploads into Drive** took ~6 s a photo (three folder checks at Google before every two photos): an album folder just
   seen is trusted for 5 minutes in KV (`drive:folder:<id>`), Google calls run 6 at a time (`lib/in-parts.ts`), and the
-  studio app sends 4 photos a round (`BATCH`, UploadDock).
+  studio app sends 4–10 photos a round by weight (`nextRound`, UploadDock), four at a time. What is left is Google's
+  own ~3 s per call.
 - Test page: `/drive-test.html` on the admin site (folder listing, thumbnail size, browser upload to Drive).
 - **Drive is a main action, never only in a ⋯ menu** (owner, 29 Oct). Where it shows (all hidden while the server
   switch is off): event header "From Drive" next to Upload; empty event / empty album; Upload dialog; Home "Import

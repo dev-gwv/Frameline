@@ -43,6 +43,7 @@ export function createApi(): FramelineApi {
     guestTokens: storageGuestTokenStore(),
     payCheckout: payStudioCheckout,
     makeWebCopy,
+    uploadConcurrency: 4,
     onUnauthorized: () => {
       if (!location.pathname.startsWith('/login')) location.assign(`/login?expired=1&from=${encodeURIComponent(location.pathname + location.search)}`)
     },

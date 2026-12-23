@@ -42,8 +42,17 @@ const Ctx = createContext<UploadCtx | null>(null)
 // this is also the most a page refresh/close can lose mid-upload, since the browser forgets picked files on
 // reload regardless of anything we do. Smaller batches mean more start/complete round trips (each is a small
 // JSON call, not the photo bytes themselves) in exchange for a smaller loss window. 2 was too few: uploads into a
-// studio's Drive waited ~6 s a photo on the round trips (23 Dec).
-const BATCH = 4
+// studio's Drive waited ~6 s a photo on the round trips (23 Dec). So a round is at least 4 photos, and more
+// (to 10) while they are small: up to about 60 MB is on its way at a time.
+const BATCH = 4, BATCH_MOST = 10, BATCH_BYTES = 60e6
+function nextRound(files: UploadFile[], from: number): UploadFile[] {
+  let n = 0
+  for (let bytes = 0; n < BATCH_MOST && from + n < files.length; n++) {
+    bytes += files[from + n].size
+    if (n >= BATCH && bytes > BATCH_BYTES) break
+  }
+  return files.slice(from, from + n)
+}
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false
 const networkError = (e: unknown) => isOffline() || (e instanceof ApiError && e.code !== 'file_unreadable' && (e.status === 0 || e.code === 'network_error')) || e instanceof TypeError
 
@@ -74,7 +83,7 @@ export function UploadProvider({ children }: { children: ReactNode }) {
         if (!onlineRef.current) { patch(id, { state: 'offline' }); return }
         const j = job()
         if (!j) return
-        const batch = w.files.slice(w.next, w.next + BATCH)
+        const batch = nextRound(w.files, w.next)
         try {
           for (let tries = 0; ; tries++) {
             try { await api.uploadPhotos(j.eventId, j.albumId, batch, w.opts); break } catch (e) {
@@ -98,7 +107,7 @@ export function UploadProvider({ children }: { children: ReactNode }) {
           toast.error(`Upload to ${j.albumName} stopped`, errorMessage(e))
           return
         }
-        w.next = Math.min(w.files.length, w.next + BATCH)
+        w.next = Math.min(w.files.length, w.next + batch.length)
         patch(id, { done: j.total - (w.files.length - w.next) - w.failed.length, failed: w.failed.map((f) => f.filename), state: 'running', error: undefined })
       }
       const j = job()
