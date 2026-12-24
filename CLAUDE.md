@@ -168,7 +168,7 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   photo, press End until the last one, then Ctrl+A (120 of 120 selected).
   Now: a closed folder has an **Open** button (picker `setParent`), **Add more photos** adds to the same import,
   `unreadable` counts files Google refused, picks over 500 go in parts. Studio AutoPilot has its own copy of the
-  picker (`apps/web/src/features/gallery/drive-picker.ts`, `DriveImport.tsx`) without these.
+  picker (`apps/web/src/features/gallery/drive-picker.ts`, `DriveImport.tsx`): the same fixes since 24 Dec (its `b6617cbf`).
 - New photo rows go through `addPhotos()` (`services/add-photos.ts`): uploads, imports and Drive uploads share it.
 - **Uploads into Drive** took ~6 s a photo (three folder checks at Google before every two photos): an album folder just
   seen is trusted for 5 minutes in KV (`drive:folder:<id>`), Google calls run 6 at a time (`lib/in-parts.ts`), and the
