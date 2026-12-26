@@ -200,7 +200,8 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   Update: `cd /root/frameline && git pull && docker compose -p frameline-processor -f apps/processor/docker-compose.vps.yml up -d --build`
   (not automatic: CI doesn't deploy it). Image is 3.3 GB (worth slimming).
 - **R2 refuses the processor over IPv6** (its key is locked to the VPS's IPv4): 59 photos got 403 since 14 Nov, all
-  recovered on retry. `src/index.ts` now forces IPv4 (live only after the rebuild above).
+  recovered on retry. `src/index.ts` forces IPv4, live since the 26 Dec rebuild
+  (`fdd5f63`; the version before it is kept on the VPS as image `frameline-processor-processor:rollback-10c26cf`).
 - Load limits: the photo queue has `max_concurrency: 2`; the processor's `Limiter` runs 2 photos at once with 20
   waiting (`PROCESSOR_MAX_JOBS`, `PROCESSOR_MAX_WAITING`), then answers 503 `{"error":"busy"}`; the API re-queues a
   busy photo as a fresh message (never spends its retries); other 503s count as an outage
