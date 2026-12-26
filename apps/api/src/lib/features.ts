@@ -15,6 +15,9 @@ export const aiOn = (env: Pick<Env, 'AI_FEATURES'>): boolean => env.AI_FEATURES 
 /** Card/UPI payments can be taken (Razorpay keys set, or simulated in development and tests). */
 export const paymentsOn = (env: Env): boolean => paymentsLive(env) || canSimulatePayments(env)
 
+/** How a studio whose plan is full gets more room: nothing can be bought in the app while payments are off. */
+export const moreRoom = (env: Env): string => (paymentsLive(env) ? 'Upgrade on the Plan page.' : 'Open the Plan page and press WhatsApp us for more room.')
+
 /**
  * The settings an event behaves by right now. Without payments nothing is for sale either: a guest must never
  * reach a checkout that can only fail. Stored settings are untouched.

@@ -29,7 +29,7 @@ export const ARTICLES: Article[] = [
   { id: 'limit', needs: 'payments', title: 'Increase an event’s photo limit', tags: ['limit', 'pack', 'photos'],
     answer: 'Open Plan and billing → Buy an event pack and pick the event. The extra photos are added straight away and last 12 months.' },
   { id: 'limit-free', needs: 'paymentsOff', title: 'How many photos an event can hold', tags: ['limit', 'pack', 'photos'],
-    answer: 'Each event holds up to 25,000 photos while we’re starting out, and there are no packs to buy. If you need more in one event, book a call from Help.' },
+    answer: 'Each event holds up to 25,000 photos. Your plan also has a total for all your events, shown on the Plan page; a new studio’s free trial holds 3,000 photos. For more room, open the Plan page and press WhatsApp us.' },
   { id: 'team', title: 'Add a second shooter who can only upload', tags: ['team', 'uploader', 'roles'],
     answer: 'Go to Settings → Team, enter their email and pick Uploader. Uploaders can add photos to events you assign but can’t delete, share or see sales.' },
   { id: 'quickstart', title: 'Quick start: your first event in 5 minutes', tags: ['tutorial', 'start'],

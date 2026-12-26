@@ -1,6 +1,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { Context } from 'hono'
 import type { DriveImport, DriveItem } from '@frameline/shared'
+import { moreRoom } from '../lib/features'
 import type { AppEnv, Env } from '../env'
 import { getDb, schema } from '../db/client'
 import { AppError, NotFound, ValidationFailed } from '../lib/errors'
@@ -111,7 +112,7 @@ export async function startImport(c: Context<AppEnv>, ev: EventRow, userId: stri
     throw new AppError(402, 'cover_full', 'Plan’s gallery photos used', coverFullMessage(cover, wanted.length))
   }
   if (!covered && cost && studio.photosUsed + cost > studio.photosLimit) {
-    throw new AppError(402, 'quota_exceeded', 'Photo quota exceeded', `This import needs room for ${cost} photos but your plan has ${Math.max(0, studio.photosLimit - studio.photosUsed)} left. Add a photo pack or upgrade, or import fewer photos.`)
+    throw new AppError(402, 'quota_exceeded', 'Photo quota exceeded', `This import needs room for ${cost} photos but your plan has ${Math.max(0, studio.photosLimit - studio.photosUsed)} left. ${moreRoom(c.env)} Or import fewer photos.`)
   }
   if (ev.photoCount + wanted.length > ev.photoLimit) {
     const left = Math.max(0, ev.photoLimit - ev.photoCount)

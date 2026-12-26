@@ -16,6 +16,7 @@ import { Photo } from '../schemas/domain'
 import { assertEventVisible } from '../services/access'
 import { audit } from '../services/audit'
 import { paymentsLive } from '../services/payments'
+import { moreRoom } from '../lib/features'
 import { eventForMember } from '../services/events'
 import { emit } from '../services/realtime'
 import { queuePartnerNotice } from '../services/partner-notify'
@@ -225,7 +226,7 @@ uploadRoutes.openapi(createRoute({
     throw new AppError(402, 'plan_expired', 'Plan expired', 'Your plan has ended. Renew it on the Plan page to upload more photos. Your galleries stay open.')
   }
   if (cost && studio.photosUsed + cost > studio.photosLimit) {
-    throw new AppError(402, 'quota_exceeded', 'Photo quota exceeded', `This upload needs room for ${cost} photos but your plan has ${Math.max(0, studio.photosLimit - studio.photosUsed)} left. Add a photo pack or upgrade.`)
+    throw new AppError(402, 'quota_exceeded', 'Photo quota exceeded', `This upload needs room for ${cost} photos but your plan has ${Math.max(0, studio.photosLimit - studio.photosUsed)} left. ${moreRoom(c.env)}`)
   }
   // Each event has its own photo limit, which photo packs raise.
   if (!guestUpload && ev.photoCount + input.files.length > ev.photoLimit) {

@@ -42,6 +42,9 @@ export const PLANS: Plan[] = [
   { id: 'agency', name: 'Agency', pricePerYear: 57990, photos: 500_000, seats: 25 },
 ]
 
+/** Photos a new studio's free trial holds (owner, 27 Dec; it was Starter's 50,000). Studios made before keep theirs. */
+export const TRIAL_PHOTOS = 3_000
+
 /** Price for one billing period. Quarterly costs half the yearly price, so yearly saves 50%. */
 export const planPrice = (p: Plan, period: 'yearly' | 'quarterly') => (period === 'yearly' ? p.pricePerYear : Math.round((p.pricePerYear / 4) * 2))
 export const PERIOD_DAYS = { yearly: 365, quarterly: 91 } as const

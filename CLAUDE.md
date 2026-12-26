@@ -136,6 +136,8 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
 - `features.email` (`/v1/meta`): false without SMTP/Resend. Then the gallery offers no emailed ZIP, sign-in shows
   Google + password only, and team invites are saved with `emailSent: false`.
 - `FEATURES.phoneApp` off: no "Get the app" page, no QR "opens in the app", "studio page" not "studio app".
+- **A new studio's free trial holds 3,000 photos** (`TRIAL_PHOTOS`, owner, 27 Dec; it was 50,000). Studios made before keep
+  50,000. Raising one studio's limit is `studios.photos_limit` in D1. A lapsed trial still isn't stopped (payments off).
 - While payments are off: renewing a gallery is free, events hold 25,000 photos (0015), and a gallery stays open a
   year from creation even for a past date (0014, `galleryExpiry`). Big ZIPs come in parts (`services/zips.ts`).
 

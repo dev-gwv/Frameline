@@ -95,6 +95,21 @@ describe('billing', () => {
     expect(purchases[0]).toMatchObject({ kind: 'coupon', amount: 0, method: 'coupon' })
   })
 
+  it('a new studio’s free trial holds 3,000 photos, and a full one says how to get more', async () => {
+    const token = await newStudio()
+    const usage = (await call('/v1/studio/usage', { token })).json
+    expect(usage).toMatchObject({ trial: true, photosLimit: 3000 })
+    const ev = (await call('/v1/events', { token, body: { name: 'Trial Wedding', date: '2026-12-27', city: 'Pune', type: 'wedding', preset: 'private-family' } })).json
+    const album = (await call(`/v1/events/${ev.id}/albums`, { token, body: { name: 'Haldi' } })).json
+    const st = schema.studios
+    await getDb(env.DB).update(st).set({ photosUsed: 2999 }).where(eq(st.id, (await call('/v1/studio', { token })).json.id)).run()
+    const send = (n: number) => call(`/v1/events/${ev.id}/uploads`, { token, body: { albumId: album.id, quality: 'web', files: Array.from({ length: n }, (_, i) => ({ filename: `a${i}.jpg`, size: 1000, contentType: 'image/jpeg' })) } })
+    const full = await send(2)
+    expectProblem(full, 402, 'quota_exceeded')
+    expect(full.json.detail).toContain('1 left. Open the Plan page and press WhatsApp us')
+    expect((await send(1)).status).toBe(201)
+  })
+
   it('changes plan with proration and updates usage', async () => {
     const token = await newStudio() // starter · yearly, on trial for 14 days
     // A trial was never paid for, so it is worth nothing against a plan.
