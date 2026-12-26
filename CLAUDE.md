@@ -109,7 +109,7 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
 
 ## Switches
 
-- `AI_FEATURES` (wrangler var, production **"off"** until the processor runs): `lib/features.ts`. While off, guests
+- `AI_FEATURES` (wrangler var, production **"on"** since 27 Dec, the owner): `lib/features.ts`. While off, guests
   get `withoutAi()` settings (no selfie search, no face privacy, "own" downloads become "all"); stored settings are
   untouched. `GET /v1/meta` → `features.ai`; admin and gallery read it at run time (`useServerFeatures`) and hide
   face controls, the full-access PIN and selfie wording. Turning on: deploy the processor, set `PROCESSOR_URL` /
@@ -196,7 +196,7 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
 - **Installed 4 Nov 2026**: `/root/frameline` (public https clone), `apps/processor/.env` (chmod 600: PROCESSOR_TOKEN,
   R2_* from an R2 token scoped to frameline-media, IP-locked to the VPS, PROCESSOR_HOST), models in
   `apps/processor/models`. Address `https://processor.72-61-239-209.sslip.io` (Traefik, Let's Encrypt). Worker
-  secrets `PROCESSOR_URL` + `PROCESSOR_TOKEN` set (`/health` → `processor: http`); `AI_FEATURES` still "off".
+  secrets `PROCESSOR_URL` + `PROCESSOR_TOKEN` set (`/health` → `processor: http`); `AI_FEATURES` "on" since 27 Dec.
   Update: `cd /root/frameline && git pull && docker compose -p frameline-processor -f apps/processor/docker-compose.vps.yml up -d --build`
   (not automatic: CI doesn't deploy it). Image is 3.3 GB (worth slimming).
 - **R2 refuses the processor over IPv6** (its key is locked to the VPS's IPv4): 59 photos got 403 since 14 Nov, all

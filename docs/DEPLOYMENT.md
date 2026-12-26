@@ -110,7 +110,7 @@ optional secrets above.
 ## The AI switch (`AI_FEATURES`)
 
 Face finding and selfie search ("Find my photos") need the image processor (`apps/processor`, `PROCESSOR_URL`).
-Until it runs, production sets `AI_FEATURES: "off"` in `apps/api/wrangler.jsonc` (production vars). While off:
+Production has it **on** since 27 Dec (`AI_FEATURES` in `apps/api/wrangler.jsonc`, production vars). While off:
 
 - every gallery behaves as if selfie search and face privacy were off, and "only photos they're in" downloads
   become "everything" (`withoutAi` in `packages/shared/src/rules.ts`, applied by `apps/api/src/lib/features.ts`);

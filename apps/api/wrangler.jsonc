@@ -98,9 +98,9 @@
         "GOOGLE_NATIVE_REDIRECTS": "frameline://sign-in",
         // Gallery-changed notices for Studio AutoPilot (services/partner-notify.ts), signed with STUDIOAUTOPILOT_SECRET.
         "STUDIOAUTOPILOT_WEBHOOK_URL": "https://api.studioautopilot.in/webhooks/frameline",
-        // AI features (face finding, selfie search): "off" until apps/processor is deployed. Set "on" to bring
-        // them back; the admin and gallery apps follow at once (GET /v1/meta), no release needed.
-        "AI_FEATURES": "off",
+        // AI features (face finding, selfie search): on since 27 Dec (the owner). "off" switches them off
+        // everywhere; the admin and gallery apps follow at once (GET /v1/meta), no release needed.
+        "AI_FEATURES": "on",
         // Help → Book a call (the owner's booking page, 19 Oct).
         "SUPPORT_CALL_URL": "https://calendly-common-meeting-web-bjvr.vercel.app/harsh-solanki/intro-call"
         // The company on studios' GST invoices, once the owner has it: "SELLER_NAME", "SELLER_GSTIN" (both needed)
