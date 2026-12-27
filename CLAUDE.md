@@ -225,6 +225,8 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   on 26,430 real faces of 30 galleries: same person kept together 81.5% -> 90.3%, a selfie finds its own group 61% -> ~89%,
   a stranger gets somebody's photos 12.5% -> ~4%. Measure again before changing one. Vectorize only keeps the
   embeddings now (and matches events that still have people without an average, like the samples).
+  All 31 real galleries were regrouped the same day (26,430 faces). Not tried yet: a real phone selfie. Retest set: event
+  "Claude QA - Live test 9 Nov" (D4A8FA3), five QA27_* photos.
 
 ## Email and the support desk
 
