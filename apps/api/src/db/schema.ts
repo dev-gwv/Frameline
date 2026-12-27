@@ -287,6 +287,8 @@ export const people = sqliteTable('people', {
   photoCount: integer('photo_count').notNull().default(0),
   tone: json<Tone>('tone').notNull(),
   createdAt: ts('created_at').notNull(),
+  /** Their average face: the sum of their faces' embeddings, Float32 as base64 (services/face-groups.ts). Never sent out. */
+  faceSum: text('face_sum'),
 }, (t) => [index('people_event_idx').on(t.eventId)])
 
 export const faces = sqliteTable('faces', {

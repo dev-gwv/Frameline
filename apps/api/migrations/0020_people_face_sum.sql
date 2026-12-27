@@ -1,0 +1,1 @@
+ALTER TABLE `people` ADD `face_sum` text;

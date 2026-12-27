@@ -4,6 +4,8 @@ import type { Env } from '../env'
 import { getDb, schema } from '../db/client'
 import { PayloadTooLarge, ServiceUnavailable, UnsupportedMediaType, ValidationFailed } from '../lib/errors'
 import { vectorIndex } from './vectors'
+import { loadGroups } from './clustering'
+import { whoIs } from './face-groups'
 import { embedSelfie, ProcessingRejected, ProcessorBusy } from './processor'
 
 /** Photos a guest may see: not hidden, processed, not in the trash, and not waiting for (or failed) review. */
@@ -51,8 +53,8 @@ export async function searchBySelfie(env: Env, eventId: string, image: Uint8Arra
 const chunk = <T,>(xs: T[], n = 80): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n))
 
 /**
- * Face match inside one event. Vectorize (namespace = event id) when configured and an embedding is given;
- * in development/test a deterministic fallback on `key` (unnamed people first, hash(key) % n — same as the mock).
+ * Face match inside one event. With an embedding: the person whose average face fits it (services/face-groups.ts), or
+ * Vectorize (namespace = event id) while the event has people without an average; in development/test a deterministic fallback on `key` (unnamed people first, hash(key) % n — same as the mock).
  */
 export async function matchFaces(env: Env, eventId: string, key: string, embedding?: number[], minScore = 0.5): Promise<{ personId: string | null; photoIds: string[] }> {
   const db = getDb(env.DB)
@@ -60,7 +62,14 @@ export async function matchFaces(env: Env, eventId: string, key: string, embeddi
   const index = vectorIndex(env)
   let personId: string | null = null
   let photoIds: string[] = []
-  if (index && embedding) {
+  const groups = embedding ? await loadGroups(env, eventId) : []
+  const averaged = groups.length > 0 && !(await db.select({ id: schema.people.id }).from(schema.people).where(and(eq(schema.people.eventId, eventId), isNull(schema.people.faceSum))).limit(1)).length
+  if (embedding && averaged) {
+    if (groups[0]!.sum.length !== embedding.length) throw new ValidationFailed([{ field: 'embedding', in: 'body', message: 'Embedding has the wrong number of dimensions for this index', code: 'dimension_mismatch' }])
+    // 0.5 is what everyone sends; only a higher value asks for something stricter.
+    personId = whoIs(groups, embedding, minScore > 0.5 ? minScore : 0)?.id ?? null
+    if (!personId) return { personId: null, photoIds: [] }
+  } else if (index && embedding) {
     let result: VectorizeMatches
     try {
       result = await index.query(embedding, { topK: 100, namespace: eventId, returnMetadata: 'none', returnValues: false })

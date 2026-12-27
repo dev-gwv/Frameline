@@ -219,6 +219,13 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   because SFace is 39 MB per guest phone. Live check: same face 0.93–0.96, next best ≤ 0.32 (match floor 0.5),
   0.3–0.5 s a selfie. Not yet tried with a real selfie against a real event's photos (different photo, light).
 
+- **Who is who (27 Dec, `services/face-groups.ts`, migration 0020)**: a face is compared with a person's *average* face
+  (`people.face_sum`), never with one earlier face (that chained strangers together), and two faces in one photo are
+  never the same person. Limits (JOIN 0.5, MERGE 0.7, a selfie SURE 0.55 or MAYBE 0.42 with a clear LEAD) were measured
+  on 26,430 real faces of 30 galleries: same person kept together 81.5% -> 90.3%, a selfie finds its own group 61% -> ~89%,
+  a stranger gets somebody's photos 12.5% -> ~4%. Measure again before changing one. Vectorize only keeps the
+  embeddings now (and matches events that still have people without an average, like the samples).
+
 ## Email and the support desk
 
 - **Email**: `services/smtp.ts` (Gmail / Workspace over cloudflare:sockets, App Password) when `SMTP_USER` +

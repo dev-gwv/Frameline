@@ -10,7 +10,7 @@ import { zipFileSize, zipParts, zipPhotos } from './zips'
 import { notifyWaitingGuests } from './notify'
 import { publishTopics } from './realtime'
 import { vectorIndex } from './vectors'
-import { assignPeople, recountPeople, type ClusterMemory } from './clustering'
+import { assignPeople, mergePeople, recountPeople, type ClusterMemory } from './clustering'
 import { DriveRevoked } from './drive'
 import { failImport, runDriveImport } from './drive-import'
 
@@ -169,8 +169,8 @@ export async function applyResult(env: Env, job: ProcessPhotoJob, result: Proces
   // Faces with an embedding and no person yet are clustered into the event's people (services/clustering.ts).
   const index = vectorIndex(env)
   const toCluster = result.faces.map((f, i) => ({ f, i })).filter(({ f }) => !f.personId && f.embedding?.length)
-  if (index && toCluster.length) {
-    const ids = await assignPeople(env, index, photo.eventId, toCluster.map(({ f }) => ({ embedding: f.embedding! })), memory)
+  if (toCluster.length) {
+    const ids = await assignPeople(env, photo.eventId, toCluster.map(({ f }) => ({ embedding: f.embedding! })), memory)
     toCluster.forEach(({ i }, k) => { faceRows[i].personId = ids[k] })
   }
   const vectors: VectorizeVector[] = []
@@ -290,7 +290,10 @@ export async function handlePhotoQueue(batch: MessageBatch<PhotoJob>, env: Env):
     for (let msg = queue.shift(); msg; msg = queue.shift()) await handle(msg)
   }))
   const db = getDb(env.DB)
-  // People's photo counts, for the events where faces were clustered in this batch.
+  // People who turn out to be one, then photo counts, for the events where faces were clustered in this batch.
+  for (const [eventId, { touched: people }] of memory) {
+    await mergePeople(env, eventId, people).catch((e) => console.error(JSON.stringify({ level: 'error', msg: 'people merge failed', eventId, error: String(e) })))
+  }
   await recountPeople(env, [...memory.keys()]).catch((e) => console.error(JSON.stringify({ level: 'error', msg: 'people recount failed', error: String(e) })))
   for (const [studioId, eventIds] of touched) {
     for (const eventId of eventIds) {
