@@ -309,6 +309,8 @@ galleries made from its test projects "QA Test Project" (Drive on, 8 photos impo
 and "QA Test Enquiry project" (Drive off, empty). Screenshots: `docs/demo/studio-autopilot-drive/`.
 23 Dec: event "Claude QA - Drive 120" (`ev_j6cg4jdbvjj4`, PIN 5283, full-size photos in the owner's Drive, 120 + 62 generated
 photos), and the 120 imported into the QA event's album "From Google Drive". 24 Dec: the same 182 imported through Studio AutoPilot into its "QA Test Enquiry project" (gallery B7692F4).
+31 Dec: event "Claude QA - Drive light" (`ev_ghvuqiz68giq`, PIN 1576, 3 photos from the Drive test folder): live check that an
+import keeps only the 2048 px copy.
 
 ## Session log
 
