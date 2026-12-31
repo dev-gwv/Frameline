@@ -7,7 +7,7 @@ import { errorMessage, useApi, useServerFeatures } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { GoogleDriveIcon, startDriveConnect, takeDriveReturn } from '../../lib/drive'
 import { embedded } from '../../lib/embed'
-import { useAction, useDrive, useEvents } from '../../lib/queries'
+import { useAction, useDrive, useDriveOnly, useEvents } from '../../lib/queries'
 import { SectionTitle } from './SideList'
 
 /** Google's codes work once, and React may run an effect twice: each is finished once per page load. */
@@ -32,6 +32,7 @@ export function DriveTab() {
   const owner = !user || user.role === 'owner'
   const server = useServerFeatures()
   const drive = useDrive(server.drive)
+  const driveOnly = useDriveOnly()
   const events = useEvents().data
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
@@ -92,7 +93,7 @@ export function DriveTab() {
   const inDrive = (events ?? []).filter((e) => e.originalsIn === 'drive' && !e.deletedAt)
   return (
     <div>
-      <SectionTitle title="Google Drive" description="Import shoots from your Drive, and keep full-size photos in it instead of in Frameline." />
+      <SectionTitle title="Google Drive" description={driveOnly ? 'Your full-size photos stay in your own Google Drive. Guests see a sharp, fast copy.' : 'Import shoots from your Drive, and keep full-size photos in it instead of in Frameline.'} />
       {drive.isLoading || !d ? <Skeleton className="h-48" /> : (
         <div className="flex flex-col gap-4">
           <Card className="flex flex-col gap-3">
@@ -119,11 +120,11 @@ export function DriveTab() {
 
           {d.connected && !revoked && (
             <Card className="flex flex-col">
-              <SettingRow
+              {!driveOnly && <SettingRow
                 icon={<FolderTree size={15} />} title="Keep new events’ originals in Google Drive"
                 description="New uploads go to Frameline → event → album in your Drive; Frameline keeps a 2048 px copy for the gallery. You can change it per event in its Settings."
                 control={<Toggle label="Keep new events’ originals in Google Drive" checked={d.defaultForNewEvents} disabled={!owner || setDefault.isPending} onCheckedChange={(v) => setDefault.mutate(v)} />}
-              />
+              />}
               {d.missingFiles > 0 ? (
                 <SettingRow icon={<AlertTriangle size={15} className="text-warn" />} title={`${fmt.count(d.missingFiles)} original${d.missingFiles === 1 ? ' is' : 's are'} missing from your Drive`}
                   description="Found in the daily check. Guests get the 2048 px copy of those photos instead. Restore them from your Drive’s trash if you didn’t mean to delete them." />
@@ -137,7 +138,7 @@ export function DriveTab() {
             </Card>
           )}
 
-          {d.connected && inDrive.length > 0 && (
+          {d.connected && !driveOnly && inDrive.length > 0 && (
             <Card padded={false}>
               <h3 className="px-4 pb-1 pt-3.5 font-sans text-[14px] font-extrabold">Events keeping originals in Drive</h3>
               <ul className="divide-y divide-line">
@@ -155,7 +156,7 @@ export function DriveTab() {
         </div>
       )}
       <ConfirmDialog open={confirmOff} onOpenChange={setConfirmOff} danger title="Disconnect Google Drive?" confirmLabel="Disconnect"
-        body="Files already in your Drive stay there. Events that kept originals in Drive go back to Frameline for new uploads, and guests get the 2048 px copy of photos whose original is in Drive until you connect again. Running imports stop."
+        body={driveOnly ? 'Your photos stay in your Drive and galleries stay open, but guests’ full-size downloads become 2048 px and you can’t add photos until you connect again. Running imports stop.' : 'Files already in your Drive stay there. Events that kept originals in Drive go back to Frameline for new uploads, and guests get the 2048 px copy of photos whose original is in Drive until you connect again. Running imports stop.'}
         onConfirm={() => { setConfirmOff(false); disconnect.mutate(undefined) }} />
     </div>
   )

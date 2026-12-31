@@ -64,7 +64,7 @@ eventRoutes.openapi(createRoute({
   const m = membershipOf(c)
   const input = c.req.valid('json')
   const db = getDb(c.env.DB)
-  const id = await createEvent(db, m.studioId, input)
+  const id = await createEvent(c.env, db, m.studioId, input)
   audit(c, 'event.create', { type: 'event', id }, { name: input.name, preset: input.preset })
   emit(c, m.studioId, 'events', 'albums')
   const ev = await eventForMember(db, m, id)

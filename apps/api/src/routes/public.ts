@@ -38,6 +38,7 @@ import { createProviderOrder, grantStudioPurchase, openStudioPayment, paymentMod
 import { emit } from '../services/realtime'
 import { effectiveSettings } from '../lib/features'
 import { openOriginal } from '../services/originals'
+import { driveOnly } from '../services/storage-plan'
 import { chunk } from './photos'
 import { UploadFileInput, completeUploadSession, createUploadSession } from './uploads'
 
@@ -75,7 +76,10 @@ async function eventByShortId(c: Context<AppEnv>, shortId: string): Promise<{ e:
     .where(and(eq(schema.events.shortId, shortId.toUpperCase()), isNull(schema.events.deletedAt))).limit(1)
   if (!row) throw new NotFound('Gallery', shortId.toUpperCase())
   // Every guest rule below reads these: with the AI features off, no gallery depends on face finding.
-  return { ...row, e: { ...row.e, settings: effectiveSettings(c.env, row.e.settings) } }
+  const settings = effectiveSettings(c.env, row.e.settings)
+  // Guests' photos can only be kept with Frameline: off for a studio without storage here (services/storage-plan.ts).
+  if (settings.guestUploads && await driveOnly(c.env, getDb(c.env.DB), row.e.studioId)) settings.guestUploads = false
+  return { ...row, e: { ...row.e, settings } }
 }
 
 const blockedReason = (e: EventRow): z.infer<typeof PublicEvent>['blocked'] =>

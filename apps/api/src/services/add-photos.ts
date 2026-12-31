@@ -93,12 +93,16 @@ async function goLiveWhenShown(env: Env, eventId: string) {
  * The processing job for a new photo. An original in Drive isn't in R2, so the processor works from the web copy
  * (`webOnly`), which the studio's browser sends just after the photo is made.
  */
-export function processJob(r: Pick<typeof schema.photos.$inferInsert, 'id' | 'eventId' | 'studioId' | 'r2Key' | 'storage'>, quality: 'web' | 'original', watermark?: boolean): ProcessPhotoJob {
-  const drive = r.storage === 'drive' && !!r.r2Key
+export function processJob(r: Pick<typeof schema.photos.$inferInsert, 'id' | 'eventId' | 'studioId' | 'r2Key' | 'storage' | 'source'>, quality: 'web' | 'original', watermark?: boolean): ProcessPhotoJob {
+  // An imported original is in R2 until it is processed, then deleted (it stays in the studio's Drive): faces and the
+  // web copy come from the full-size file. Gone already (processed again later) → the web copy, as for an upload.
+  const staged = r.storage === 'drive' && r.source === 'drive' && !!r.r2Key
+  const drive = r.storage === 'drive' && !!r.r2Key && !staged
   return {
     kind: 'process-photo', photoId: r.id, eventId: r.eventId, studioId: r.studioId,
     key: drive ? webCopyKey(r.r2Key!) : r.r2Key ?? null, quality,
     ...(drive ? { webOnly: true } : {}),
+    ...(staged ? { staged: true } : {}),
     ...(watermark ? { watermark: true } : {}),
   }
 }

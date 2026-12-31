@@ -9,6 +9,7 @@ import { publishTopics } from './realtime'
 import { purgeTrashedItems } from './trash'
 import { processJob } from './add-photos'
 import { checkDriveFiles } from './drive'
+import { sweepStaged } from './processor'
 
 /**
  * Every minute:
@@ -46,7 +47,7 @@ const failed = (stage: string, e: unknown) => console.error(JSON.stringify({ lev
 export async function requeueStuck(env: Env, now = Date.now()): Promise<number> {
   const p = schema.photos
   const ago = (days: number) => new Date(now - days * 86_400_000).toISOString()
-  const rows = await getDb(env.DB).select({ id: p.id, eventId: p.eventId, studioId: p.studioId, r2Key: p.r2Key, storage: p.storage, quality: p.quality }).from(p)
+  const rows = await getDb(env.DB).select({ id: p.id, eventId: p.eventId, studioId: p.studioId, r2Key: p.r2Key, storage: p.storage, source: p.source, quality: p.quality }).from(p)
     .where(and(eq(p.status, 'processing'), isNull(p.deletedAt), gte(p.createdAt, ago(7)), lte(p.createdAt, ago(1)))).limit(1000)
   const jobs = rows.map((r) => ({ body: processJob(r, r.quality) }))
   for (let i = 0; i < jobs.length; i += 100) await env.PHOTO_QUEUE.sendBatch(jobs.slice(i, i + 100))
@@ -59,6 +60,7 @@ export async function runDaily(env: Env, now = Date.now()): Promise<{ purged: nu
   const purged = await purgeTrash(env, now).catch((e) => { failed('event purge', e); return 0 })
   const items = await purgeTrashedItems(env, now).catch((e) => { failed('trash purge', e); return { photos: 0, albums: 0, qrs: 0, broadcasts: 0 } })
   await requeueStuck(env, now).catch((e) => failed('stuck photos', e))
+  await sweepStaged(env, now).catch((e) => failed('imported originals', e))
   return { purged, ...items }
 }
 

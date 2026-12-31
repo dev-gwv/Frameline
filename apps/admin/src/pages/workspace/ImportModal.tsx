@@ -7,8 +7,9 @@ import { API_URL, errorMessage, useApi } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { GoogleDriveIcon, startDriveConnect } from '../../lib/drive'
 import { embedded, openOutside } from '../../lib/embed'
-import { useAction, useDrive, useDriveImports } from '../../lib/queries'
+import { useAction, useDrive, useDriveImports, useDriveOnly } from '../../lib/queries'
 import { pickFromDrive } from './drivePicker'
+import { DriveFirst, useDriveFirst } from './DriveFirst'
 import { photosLabel } from './lib'
 
 type Tab = 'new' | 'running' | 'past'
@@ -32,6 +33,9 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
   const { user } = useAuth()
   const drive = useDrive(open)
   const imports = useDriveImports(event.id, open)
+  const driveOnly = useDriveOnly()
+  // Their Studio AutoPilot plan has no galleries, or ended: said before anything is picked.
+  const noPlan = useDriveFirst(open) === 'plan'
   const [tab, setTab] = useState<Tab>('new')
   useEffect(() => { if (open) setTab(initialTab === 'running' || initialTab === 'past' ? initialTab : 'new') }, [open, initialTab])
   const into = albums.find((a) => a.id === albumId && a.kind === 'album')
@@ -146,14 +150,16 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
         { value: 'past', label: 'Past' },
       ]} />
 
-      {tab === 'new' && notReady && (
+      {tab === 'new' && noPlan && <DriveFirst why="plan" returnTo={`/events/${event.id}?modal=import`} />}
+
+      {tab === 'new' && !noPlan && notReady && (
         <EmptyState icon={<GoogleDriveIcon size={26} />}
           title={d.status === 'revoked' ? 'Reconnect Google Drive' : 'Connect Google Drive first'}
           body={owner ? 'It takes a minute: Google asks you to allow it, then you come back here. Frameline only sees the files you pick.' : 'Ask the studio owner to connect it in Settings → Google Drive.'}
           action={owner ? <Button variant="primary" loading={connecting} onClick={() => void connect()}>{d.status === 'revoked' ? 'Reconnect Google Drive' : 'Connect Google Drive'}</Button> : undefined} />
       )}
 
-      {tab === 'new' && !notReady && !picked && sample === null && (
+      {tab === 'new' && !noPlan && !notReady && !picked && sample === null && (
         <div className="flex flex-col items-center gap-3 rounded-[10px] border border-dashed border-line-2 px-4 py-8 text-center">
           <GoogleDriveIcon size={30} />
           <div>
@@ -228,10 +234,10 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
           {picked.items.some((i) => i.folderPath) && picked.closedFolders.length === 0 && (
             <p className="text-[12.5px] text-ink-2">Fewer photos than you expected? Press Add more photos, open the folder and select them there.</p>
           )}
-          <RadioCardGroup<'web' | 'original'> label="Quality" columns={2} value={quality} onChange={setQuality} options={[
+          {!driveOnly && <RadioCardGroup<'web' | 'original'> label="Quality" columns={2} value={quality} onChange={setQuality} options={[
             { value: 'web', title: 'Standard', description: 'Counts as 1 photo each' },
             { value: 'original', title: 'Original files', description: 'Full quality. Counts as 2 photos each' },
-          ]} />
+          ]} />}
           <div>
             <button type="button" aria-expanded={more} onClick={() => setMore((v) => !v)} className="inline-flex min-h-[32px] items-center gap-1 text-[13px] font-bold text-accent-text">
               More options: watermark, subfolders <ChevronDown size={13} className={cn('transition-transform', more && 'rotate-180')} />
@@ -251,7 +257,7 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
               That’s {photosLabel(over)} more than this event can hold. Pick fewer, or add photos to the event first. <Link to="/plan" className="font-bold underline">See plans</Link>
             </p>
           )}
-          <p className="text-[12px] text-ink-3">Photos already in this event are skipped. Imported photos count against your plan like uploads.</p>
+          <p className="text-[12px] text-ink-3">Photos already in this event are skipped. {driveOnly ? 'Your full-size photos stay in Google Drive, so don’t delete them there: guests’ full-size downloads come from it.' : 'Imported photos count against your plan like uploads.'}</p>
         </>
       )}
 
@@ -265,7 +271,7 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
           </div>
           <Meter value={j.done + j.skipped + j.failed} max={j.total || 1} className="my-2" label={`${j.done} of ${j.total} imported`} />
           <div className="text-[12.5px] text-ink-2 tnum">
-            {fmt.count(j.done)} of {fmt.count(j.total)} · {j.quality === 'original' ? 'Original files' : 'Standard'}{j.albumsCreated ? ` · ${j.albumsCreated} new album${j.albumsCreated === 1 ? '' : 's'}` : ''}{j.skipped ? ` · ${fmt.count(j.skipped)} skipped` : ''}{j.failed ? ` · ${fmt.count(j.failed)} failed` : ''}
+            {fmt.count(j.done)} of {fmt.count(j.total)}{driveOnly ? '' : j.quality === 'original' ? ' · Original files' : ' · Standard'}{j.albumsCreated ? ` · ${j.albumsCreated} new album${j.albumsCreated === 1 ? '' : 's'}` : ''}{j.skipped ? ` · ${fmt.count(j.skipped)} skipped` : ''}{j.failed ? ` · ${fmt.count(j.failed)} failed` : ''}
           </div>
         </div>
       )))}

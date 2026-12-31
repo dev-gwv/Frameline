@@ -325,7 +325,9 @@ export const uploads = sqliteTable('uploads', {
   expiresAt: ts('expires_at').notNull(),
 })
 
-export interface UploadSessionOptions { source?: 'web' | 'camera' | 'drive' | 'guest' | 'desktop'; uploadedBy?: string; watermark?: boolean; fast?: boolean }
+export interface UploadSessionOptions { source?: 'web' | 'camera' | 'drive' | 'guest' | 'desktop'; uploadedBy?: string; watermark?: boolean; fast?: boolean
+  /** Counted against the studio's Studio AutoPilot plan, not Frameline's own (services/sa-cover.ts). */
+  covered?: boolean }
 
 export interface UploadFileRecord {
   photoId: string

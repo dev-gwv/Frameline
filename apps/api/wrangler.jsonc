@@ -101,6 +101,8 @@
         // AI features (face finding, selfie search): on since 27 Dec (the owner). "off" switches them off
         // everywhere; the admin and gallery apps follow at once (GET /v1/meta), no release needed.
         "AI_FEATURES": "on",
+        // Studio AutoPilot studios keep full-size photos in their own Drive (services/storage-plan.ts). "on" once they are told.
+        "SA_DRIVE_ONLY": "off",
         // Help → Book a call (the owner's booking page, 19 Oct).
         "SUPPORT_CALL_URL": "https://calendly-common-meeting-web-bjvr.vercel.app/harsh-solanki/intro-call"
         // The company on studios' GST invoices, once the owner has it: "SELLER_NAME", "SELLER_GSTIN" (both needed)

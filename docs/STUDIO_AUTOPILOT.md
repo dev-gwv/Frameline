@@ -258,6 +258,12 @@ The findings above describe the code as it was on 12 Oct 2026. These are fixed s
 - No more `<handle>.frameline.in` promises, "© Northlight" watermark default or YouTube "walkthrough" links.
 - Studio AutoPilot gets a `status` notice when a gallery is archived, restored, trashed or deleted.
 
+**Drive only (31 Dec)**
+- `GET .../studio` → `drive.only` (full-size photos always stay in the studio's Drive: hide the Standard/Original choice and the "keep in Drive" switch) and `ownPlan` `{plan, until}` or null.
+- `POST .../plan` `{plan: "starter"|"studio"|"pro"|"agency"|null}` (an `api` token for the company): gives a Frameline plan for a year, or takes it back. 409 `partner_studio_not_set_up` before the first gallery.
+- New 402s on imports: `cover_none` (no plan that covers galleries, or it ended) beside `cover_full`.
+- Switch: wrangler var `SA_DRIVE_ONLY`. See CLAUDE.md, "Drive only".
+
 **Still open:**
 - Guest email verification for "registered" galleries. Batch 2 already removed the session takeover, so a typed email can't reach anyone else's photos or orders; what's left is that the email isn't proven.
 - Browser selfie embeddings (needs the face models hosted somewhere the gallery can load them).

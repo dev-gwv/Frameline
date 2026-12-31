@@ -1,8 +1,9 @@
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, gte, lte, sql } from 'drizzle-orm'
 import { imageSize } from '@frameline/shared'
 import type { BuildZipJob, Env, PhotoJob, ProcessPhotoJob } from '../env'
 import { getMailer } from './mailer'
 import { getDb, schema } from '../db/client'
+import { webCopyKey } from '../db/mappers'
 import { newId } from '../lib/ids'
 import { chunk } from '../routes/photos'
 import { logDownloadsBatch } from './downloads'
@@ -152,6 +153,32 @@ export function getProcessor(env: Env): PhotoProcessor {
   return new SimulatedProcessor(env)
 }
 
+const stagedFiles = (key: string) => [key, key.replace(/\/[^/]+$/, '/renditions/3072.jpg')]
+
+/**
+ * An imported photo's original stays in the studio's Drive (owner, 31 Dec): once processed, the full-size file and the
+ * 3072 px copy made from it go, and the 2048 px copy stays. Kept while there is no web copy to show instead.
+ */
+async function dropStaged(env: Env, job: ProcessPhotoJob) {
+  if (!job.staged || !job.key) return
+  try {
+    if (await env.MEDIA.head(webCopyKey(job.key))) await env.MEDIA.delete(stagedFiles(job.key))
+  } catch (e) {
+    console.warn(JSON.stringify({ level: 'warn', msg: 'staged original not deleted', key: job.key, error: String(e) }))
+  }
+}
+
+/** Daily: originals of imported photos whose job never finished, two to five days on (deleting one already gone is free). */
+export async function sweepStaged(env: Env, now = Date.now()): Promise<number> {
+  const p = schema.photos
+  const ago = (days: number) => new Date(now - days * 86_400_000).toISOString()
+  const rows = await getDb(env.DB).select({ key: p.r2Key }).from(p)
+    .where(and(eq(p.storage, 'drive'), eq(p.source, 'drive'), eq(p.webCopy, true), gte(p.createdAt, ago(5)), lte(p.createdAt, ago(2))))
+  const keys = [...new Set(rows.flatMap((r) => (r.key ? stagedFiles(r.key) : [])))]
+  for (let i = 0; i < keys.length; i += 1000) await env.MEDIA.delete(keys.slice(i, i + 1000))
+  return keys.length
+}
+
 /** Gives up on a photo: `failed` instead of `processing` forever. Studios see it and can delete or re-upload. */
 async function markFailed(env: Env, job: ProcessPhotoJob, error: string) {
   await getDb(env.DB).update(schema.photos).set({ status: 'failed' })
@@ -220,7 +247,7 @@ export async function handlePhotoQueue(batch: MessageBatch<PhotoJob>, env: Env):
   const serially = <T,>(fn: () => Promise<T>): Promise<T> => { const run = saving.then(fn, fn); saving = run.catch(() => undefined); return run }
 
   async function handle(msg: Message<PhotoJob>) {
-    const job = msg.body
+    let job = msg.body
     try {
       if (job.kind === 'build-zip') {
         try { await buildZip(env, job) } catch (e) {
@@ -240,6 +267,7 @@ export async function handlePhotoQueue(batch: MessageBatch<PhotoJob>, env: Env):
         return
       }
       if (job.kind !== 'process-photo') { msg.ack(); return }
+      if (job.staged && job.key && !(await env.MEDIA.head(job.key))) job = { ...job, staged: undefined, webOnly: true, key: webCopyKey(job.key) }
       // Original in Drive: work from the web copy the studio's browser sends just after the upload. Wait for it a
       // little (fresh messages, like a busy processor), then go ahead without it.
       if (job.webOnly && job.key && !(await env.MEDIA.head(job.key)) && (job.webWaits ?? 0) < WEB_COPY_WAITS) {
@@ -251,7 +279,9 @@ export async function handlePhotoQueue(batch: MessageBatch<PhotoJob>, env: Env):
       // never came (it goes live without faces rather than failing).
       const readable = !!job.key && (!job.webOnly || !!(await env.MEDIA.head(job.key)))
       const result = await (readable ? processor : new SimulatedProcessor(env)).process(job)
-      if (await serially(() => applyResult(env, job, result, memory))) touch(job.studioId, job.eventId)
+      const done = job
+      if (await serially(() => applyResult(env, done, result, memory))) touch(done.studioId, done.eventId)
+      await dropStaged(env, done)
       msg.ack()
     } catch (e) {
       if (e instanceof ProcessorBusy && job.kind === 'process-photo') {
@@ -276,6 +306,7 @@ export async function handlePhotoQueue(batch: MessageBatch<PhotoJob>, env: Env):
       }
       if (job.kind === 'process-photo' && (e instanceof ProcessingRejected || msg.attempts >= MAX_PROCESS_ATTEMPTS)) {
         await markFailed(env, job, String(e)).catch(() => undefined)
+        await dropStaged(env, job)
         touch(job.studioId, job.eventId)
         msg.ack()
         return

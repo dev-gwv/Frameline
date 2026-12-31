@@ -466,7 +466,7 @@ photoRoutes.openapi(createRoute({
   const db = getDb(c.env.DB)
   const ev = await eventForMember(db, m, c.req.valid('param').id)
   const p = schema.photos
-  const rows = await db.select({ id: p.id, eventId: p.eventId, studioId: p.studioId, r2Key: p.r2Key, storage: p.storage, quality: p.quality }).from(p).where(and(eq(p.eventId, ev.id), eq(p.status, 'ready'), isNull(p.deletedAt), isNotNull(p.r2Key)))
+  const rows = await db.select({ id: p.id, eventId: p.eventId, studioId: p.studioId, r2Key: p.r2Key, storage: p.storage, source: p.source, quality: p.quality }).from(p).where(and(eq(p.eventId, ev.id), eq(p.status, 'ready'), isNull(p.deletedAt), isNotNull(p.r2Key)))
   // Face finding progress (event stats) counts these as pending until the processor is done with them.
   for (const part of chunk(rows.map((r) => r.id))) await db.update(p).set({ facesIndexedAt: null }).where(inArray(p.id, part)).run()
   const jobs = rows.map((r) => ({ body: { ...processJob(r, r.quality), reindex: true } }))

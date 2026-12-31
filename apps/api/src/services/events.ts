@@ -1,12 +1,14 @@
 import { and, eq, isNull, or, sql } from 'drizzle-orm'
 import { EVENT_PHOTO_LIMIT, PRESETS, defaultSettings, hash, tone } from '@frameline/shared'
 import type { DB } from '../db/client'
+import type { Env } from '../env'
 import { schema } from '../db/client'
 import { AppError, NotFound } from '../lib/errors'
 import { newId, newShortId, nowIso } from '../lib/ids'
 
 type EventTypeId = (typeof schema.events.$inferInsert)['type']
 import { assertEventVisible, type Membership } from './access'
+import { driveOnly } from './storage-plan'
 
 /** Loads an event by id or short id, scoped to the caller's studio (uploaders: assigned events only). Trashed events 404 unless asked for. */
 export async function eventForMember(db: DB, m: Membership, idOrShort: string, opts: { includeDeleted?: boolean } = {}) {
@@ -69,7 +71,7 @@ export interface NewEvent {
  * Creates an event with its guest-uploads album and returns its id. The one way an event is made, whether
  * from the admin app (POST /events) or from a partner's project (POST /integrations/.../events).
  */
-export async function createEvent(db: DB, studioId: string, input: NewEvent): Promise<string> {
+export async function createEvent(env: Env, db: DB, studioId: string, input: NewEvent): Promise<string> {
   const id = newId('ev')
   const t = hash(id)
   const date = new Date(input.date)
@@ -89,11 +91,13 @@ export async function createEvent(db: DB, studioId: string, input: NewEvent): Pr
     hosts: input.host ? [{ id: newId('h'), name: input.host.email.split('@')[0], email: input.host.email, phone: input.host.phone, role: 'client', access: 'full', status: 'invited', invitedAt: now }] : [],
     highlights: true, plan: 'subscription',
   }
-  // Originals in Drive when asked for, or when the studio's Drive is connected and set as the default.
-  if (input.originalsIn !== 'frameline') {
+  // Originals in Drive when asked for, or when the studio's Drive is connected and set as the default. A studio
+  // without storage here (services/storage-plan.ts) has no other place for them.
+  const only = await driveOnly(env, db, studioId)
+  if (only || input.originalsIn !== 'frameline') {
     const [drive] = await db.select({ status: schema.driveConnections.status, def: schema.driveConnections.defaultForNewEvents }).from(schema.driveConnections).where(eq(schema.driveConnections.studioId, studioId)).limit(1)
     if (input.originalsIn === 'drive' && drive?.status !== 'ok') throw new AppError(409, 'drive_not_connected', 'Google Drive isn’t connected', 'Connect Google Drive in Settings, or keep this event’s originals in Frameline.')
-    if (drive?.status === 'ok' && (input.originalsIn === 'drive' || drive.def)) row.originalsIn = 'drive'
+    if (drive?.status === 'ok' && (only || input.originalsIn === 'drive' || drive.def)) row.originalsIn = 'drive'
   }
   await db.batch([
     db.insert(schema.events).values(row),

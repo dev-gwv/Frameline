@@ -2,6 +2,8 @@ import { Check, ImageIcon, Settings2, Trash2, X } from 'lucide-react'
 import { displayUrl, fmt, type Photo, type PhotoEvent } from '@frameline/shared'
 import { Button, Card, EmptyState, PhotoTile, Skeleton, Tip, useToast } from '@frameline/ui'
 import { errorMessage, useApi } from '../../lib/api'
+import { useDriveOnly } from '../../lib/queries'
+import { useTalkToUs } from '../plan/talkToUs'
 
 const plural = (n: number, one: string, many = `${one}s`) => `${fmt.count(n)} ${n === 1 ? one : many}`
 
@@ -16,6 +18,8 @@ export function UploadsPanel({ event, photos, loading, query, onOpenSettings }: 
   const api = useApi()
   const toast = useToast()
   const s = event.settings
+  const driveOnly = useDriveOnly()
+  const talk = useTalkToUs()
   const q = query.trim().toLowerCase()
   const match = (p: Photo) => !q || p.uploadedBy.toLowerCase().includes(q) || p.filename.toLowerCase().includes(q)
   const pending = photos.filter((p) => p.reviewStatus === 'pending' && !p.hidden)
@@ -48,6 +52,9 @@ export function UploadsPanel({ event, photos, loading, query, onOpenSettings }: 
 
   if (!list.length) {
     if (q) return <Card><EmptyState title={`No uploads match “${query.trim()}”`} body="Search looks at who uploaded and the file name." /></Card>
+    if (driveOnly && !photos.length) {
+      return <Card><EmptyState icon={<ImageIcon size={22} />} title="Guest uploads come with a Frameline plan" body="Photos guests add are stored with us, not in your Google Drive." action={<Button onClick={() => talk('a Frameline plan with guest uploads')}>WhatsApp us</Button>} /></Card>
+    }
     if (!s.guestUploads && !photos.length) {
       return <Card><EmptyState icon={<ImageIcon size={22} />} title="Guest uploads are off" body="Turn them on and guests can add their own photos from the party. You check them here first." action={<Button icon={<Settings2 size={14} />} onClick={onOpenSettings}>Turn on in Settings</Button>} /></Card>
     }

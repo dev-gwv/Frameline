@@ -7,7 +7,7 @@ import { seal, unseal } from '../src/lib/seal'
 import { signMediaKey } from '../src/lib/media-sign'
 import { DRIVE_SCOPE } from '../src/services/drive'
 import { exifTime, notImportable } from '../src/services/drive-import'
-import { handlePhotoQueue } from '../src/services/processor'
+import { handlePhotoQueue, sweepStaged } from '../src/services/processor'
 import { BASE, call, expectProblem, freshIp, tokenFor } from './helpers'
 
 /** Google Drive (docs/GOOGLE_DRIVE_PLAN.md): connect, import picked files, keep originals in Drive. Google is faked. */
@@ -274,6 +274,45 @@ describe('importing from Google Drive', () => {
     // The same files again: nothing new comes in.
     const again = await call('/v1/events/ev_riya/drive-imports', { token: await tokenFor('editor'), body: { name: 'Again', items } })
     expect(again.json).toMatchObject({ status: 'done', total: 3, skipped: 3 })
+  })
+
+  it('leaves the original in Drive when the event keeps originals there: only the web copy stays after processing', async () => {
+    await connectStudio()
+    fakeGoogle({ files: pickedFiles('s') })
+    await db().update(schema.events).set({ originalsIn: 'drive' }).where(eq(schema.events.id, 'ev_riya')).run()
+    const album = await anAlbum()
+    const items = [{ fileId: 'filesRecep0001', name: 'REC_0001.JPG', size: JPEG.byteLength, mimeType: 'image/jpeg', albumId: album.id }]
+    await call('/v1/events/ev_riya/drive-imports', { token: await tokenFor('editor'), body: { name: 'Stays in Drive', quality: 'web', items } })
+    await runQueue()
+    const find = async () => (await db().select().from(schema.photos).where(eq(schema.photos.driveFileId, 'filesRecep0001')))[0]!
+    const photo = await find()
+    const web = photo.r2Key!.replace(/\/[^/]+$/, '/renditions/2048.jpg')
+    expect(photo).toMatchObject({ storage: 'drive', source: 'drive', webCopy: true, status: 'ready' })
+    // Faces are found in the full-size file, so it is here until then.
+    const job = queued.find((q) => q.body.kind === 'process-photo')!.body
+    expect(job).toMatchObject({ staged: true, key: photo.r2Key })
+    expect(await env.MEDIA.head(photo.r2Key!)).not.toBeNull()
+    await runQueue('process-photo')
+    expect(await env.MEDIA.head(photo.r2Key!)).toBeNull()
+    expect(await env.MEDIA.head(web)).not.toBeNull()
+    expect((await find()).facesIndexedAt).not.toBeNull()
+
+    // The same message again (or a later face re-index) works from the web copy and removes nothing.
+    queued = [{ body: job }]
+    await runQueue('process-photo')
+    expect(await env.MEDIA.head(web)).not.toBeNull()
+    expect((await find()).status).toBe('ready')
+  })
+
+  it('sweeps an original whose processing never finished', async () => {
+    const key = 'studios/st_northlight/events/ev_riya/originals/ph_sweep/a.jpg'
+    await env.MEDIA.put(key, JPEG)
+    const [any] = await db().select().from(schema.photos).where(eq(schema.photos.eventId, 'ev_riya')).limit(1)
+    const at = new Date(Date.now() - 3 * 86_400_000).toISOString()
+    await db().insert(schema.photos).values({ ...any!, id: 'ph_sweep', r2Key: key, source: 'drive', storage: 'drive', driveFileId: 'fileSweep0001', webCopy: true, createdAt: at }).run()
+    await sweepStaged(env)
+    expect(await env.MEDIA.head(key)).toBeNull()
+    await db().delete(schema.photos).where(eq(schema.photos.id, 'ph_sweep')).run()
   })
 
   it('refuses an import the plan has no room for', async () => {

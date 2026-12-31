@@ -21,6 +21,18 @@ export function PlanCard() {
   const plan = PLANS.find((p) => p.id === u?.planId)
   const { payments } = useServerFeatures()
   const pct = u ? u.photosUsed / Math.max(1, u.photosLimit) : 0
+  if (u?.storage === 'drive') {
+    return (
+      <Card>
+        <h2 className={title}>Your photos</h2>
+        <p className="mt-0.5 text-[13px] text-ink-2">Full-size photos stay in your own Google Drive. Guests see a sharp, fast copy.</p>
+        <div className="mt-2 flex flex-wrap gap-x-4 text-[12.5px]">
+          <button type="button" className="font-bold text-accent-text hover:underline max-sm:min-h-[44px]" onClick={() => navigate('/settings/drive')}>Google Drive</button>
+          <button type="button" className="font-bold text-accent-text hover:underline max-sm:min-h-[44px]" onClick={() => navigate('/plan')}>Get storage with us</button>
+        </div>
+      </Card>
+    )
+  }
   return (
     <Card>
       <h2 className={title}>Plan and photos</h2>

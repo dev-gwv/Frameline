@@ -35,6 +35,7 @@ export function NewEventModal() {
   const [params, setParams] = useParamState()
   const open = params.get('new') === '1'
   const usage = useUsage().data
+  const driveOnly = usage?.storage === 'drive'
   const server = useServerFeatures()
   const drive = useDrive(server.drive && open).data
   const driveReady = !!drive?.connected && drive.status !== 'revoked'
@@ -55,7 +56,7 @@ export function NewEventModal() {
     name: f.name.trim(), date: f.date, city: f.city.trim(), type: f.typeTouched ? f.type : guessType(f.name, f.preset), preset: f.preset,
     host: f.hostEmail.trim() ? { email: f.hostEmail.trim(), phone: f.hostPhone.trim() || undefined } : undefined,
     guestUploadLimit: Number(f.guestLimit),
-    ...(driveReady ? { originalsIn: inDrive ? 'drive' as const : 'frameline' as const } : {}),
+    ...(driveReady && !driveOnly ? { originalsIn: inDrive ? 'drive' as const : 'frameline' as const } : {}),
   }), {
     success: (ev) => `${ev.name} created`,
     onSuccess: (ev) => navigate(`/events/${ev.id}`),
@@ -83,7 +84,7 @@ export function NewEventModal() {
 
         <button type="button" aria-expanded={more} onClick={() => setMore((v) => !v)}
           className={cn('flex w-fit items-center gap-1 text-left text-[13px] font-bold hover:underline', moreError ? 'text-bad' : 'text-accent-text')}>
-          More options: event type, client’s contact, guest uploads
+          More options: event type, client’s contact{driveOnly ? '' : ', guest uploads'}
           <ChevronDown size={14} className={cn('shrink-0 transition', more && 'rotate-180')} aria-hidden />
         </button>
         {more && (
@@ -100,14 +101,17 @@ export function NewEventModal() {
                 <Input className="sm:w-[170px]" type="tel" aria-label="Client’s mobile" icon={<Phone size={13} />} placeholder="+91 99870 22113" value={f.hostPhone} onChange={(e) => patch({ hostPhone: e.target.value })} />
               </div>
             </Field>
-            <Field label="Guest uploads: up to" htmlFor="ne-limit" error={show('guestLimit')} hint="Photos guests can add. 0 turns guest uploads off.">
+            {!driveOnly && <Field label="Guest uploads: up to" htmlFor="ne-limit" error={show('guestLimit')} hint="Photos guests can add. 0 turns guest uploads off.">
               <Input id="ne-limit" type="number" inputMode="numeric" min={0} max={5000} className="w-[160px]" suffix={<span className="text-[12px] text-ink-3">photos</span>}
                 value={f.guestLimit} onChange={(e) => patch({ guestLimit: e.target.value })} />
-            </Field>
+            </Field>}
           </div>
         )}
 
-        {driveReady && (
+        {driveOnly && (
+          <p className="flex items-start gap-2 text-[12.5px] text-ink-2"><GoogleDriveIcon size={16} className="mt-0.5 shrink-0" />{driveReady ? `Full-size photos stay in ${drive!.email}’s Google Drive. Guests see a sharp, fast copy.` : 'Full-size photos stay in your Google Drive. You connect it when you add the first photos.'}</p>
+        )}
+        {driveReady && !driveOnly && (
           <label className="flex items-center gap-3 rounded-[10px] border border-line px-3.5 py-2.5">
             <GoogleDriveIcon size={18} className="shrink-0" />
             <span className="min-w-0 flex-1">
@@ -118,7 +122,7 @@ export function NewEventModal() {
           </label>
         )}
 
-        {left === null ? null : left > 0 ? (
+        {left === null || driveOnly ? null : left > 0 ? (
           <p className="flex items-center gap-1.5 text-[12.5px] text-ink-3"><Info size={13} aria-hidden />Uses your plan: <span className="tnum">{fmt.count(left)}</span> photos left.</p>
         ) : (
           <div className="flex flex-wrap items-center gap-2 rounded-[10px] bg-warn-soft px-3.5 py-2.5 text-[13px]">

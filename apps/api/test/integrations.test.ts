@@ -302,7 +302,7 @@ describe('Google Drive through Studio AutoPilot', () => {
     try {
       const cid = uid()
       const sub = uid()
-      const tok = () => mint({ cid, sub, purpose: 'api' })
+      const tok = () => mint({ cid, sub, purpose: 'api', cover: { plan: 'Pro', until: new Date(Date.now() + 86_400_000).toISOString(), photos: 100 } })
       // Nothing set up here yet: Drive is not connected.
       expectProblem(await api('/drive/picker', await tok()), 409, 'drive_not_connected')
       const g = await api('/events', await tok(), { projectId: 'sa-drive', name: 'Mehta Wedding', date: '2026-12-01T00:00:00.000Z' })
@@ -385,7 +385,7 @@ describe("Studio AutoPilot's plan covers Drive imports", () => {
     })
   })
 
-  it('falls back to Frameline’s own quota once the plan covers nothing, and keeps the last cover when a token says nothing', async () => {
+  it('refuses new photos once the plan covers nothing, and keeps the last cover when a token says nothing', async () => {
     await withDrive(async () => {
       const cid = uid()
       const sub = uid()
@@ -396,10 +396,71 @@ describe("Studio AutoPilot's plan covers Drive imports", () => {
       expect((await api('/studio', await mint({ cid, sub, purpose: 'api' }))).json.cover).toBeNull()
 
       await env.DB.prepare('UPDATE studios SET photos_used = photos_limit WHERE id = ?').bind(studioId).run()
-      expectProblem(await api('/events/cover-1/drive-imports', await mint({ cid, sub, purpose: 'api' }), { name: 'Wedding', quality: 'web', items: items(1) }), 402, 'quota_exceeded')
+      expectProblem(await api('/events/cover-1/drive-imports', await mint({ cid, sub, purpose: 'api' }), { name: 'Wedding', quality: 'web', items: items(1) }), 402, 'cover_none')
       // A cover that has ended covers nothing either.
       await post('/cover', await mint({ cid, sub, purpose: 'api', cover: { plan: 'Pro', until: new Date(Date.now() - 1000).toISOString(), photos: 25000 } }))
-      expectProblem(await api('/events/cover-1/drive-imports', await mint({ cid, sub, purpose: 'api' }), { name: 'Wedding', quality: 'web', items: items(1) }), 402, 'quota_exceeded')
+      expectProblem(await api('/events/cover-1/drive-imports', await mint({ cid, sub, purpose: 'api' }), { name: 'Wedding', quality: 'web', items: items(1) }), 402, 'cover_none')
+    })
+  })
+
+  it('keeps nothing full-size here without a Frameline plan, and everything once the team gives one', async () => {
+    await withDrive(async () => {
+      const cid = uid()
+      const sub = uid()
+      const cover = { plan: 'Pro', until, photos: 25000 }
+      const tok = () => mint({ cid, sub, purpose: 'api' })
+      const studioId = await connected(cid, sub, cover)
+      const owner = sessionFrom((await sso(await mint({ cid, sub }))).headers.get('location')).accessToken
+      const [g] = (await api('/events', await tok())).json.items
+      const albums = (await call(`/v1/events/${g.eventId}/albums`, { token: owner })).json
+      const guestAlbum = (Array.isArray(albums) ? albums : albums.items).find((a: { kind: string }) => a.kind === 'guest')
+      const made = await call(`/v1/events/${g.eventId}/albums`, { token: owner, body: { name: 'Haldi' } })
+      const upload = (albumId: string) => call(`/v1/events/${g.eventId}/uploads`, { token: owner, body: { albumId, quality: 'web', files: [{ filename: 'a.jpg', size: 10, contentType: 'image/jpeg' }] } })
+
+      expect((await call('/v1/studio/usage', { token: owner })).json.storage).toBe('drive')
+      expect((await api('/studio', await tok())).json).toMatchObject({ drive: { only: true }, ownPlan: null })
+      expectProblem(await call(`/v1/events/${g.eventId}/originals`, { method: 'PUT', token: owner, body: { in: 'frameline' } }), 402, 'storage_plan')
+      expectProblem(await upload(guestAlbum.id), 402, 'storage_plan')
+      // Guests are not offered an upload either, whatever the event's own setting says.
+      expect((await call(`/v1/public/events/${g.shortId}`)).json.settings.guestUploads).toBe(false)
+      // Without Drive there is nowhere to put a file.
+      await env.DB.prepare("UPDATE drive_connections SET status = 'revoked' WHERE studio_id = ?").bind(studioId).run()
+      expect((await upload(made.json.id)).status).toBe(409)
+      await env.DB.prepare("UPDATE drive_connections SET status = 'ok' WHERE studio_id = ?").bind(studioId).run()
+      // Starter covers nothing: no new photos through Drive either.
+      await post('/cover', await mint({ cid, sub, purpose: 'api', cover: null }))
+      expectProblem(await upload(made.json.id), 402, 'cover_none')
+
+      const given = await api('/plan', await tok(), { plan: 'studio' })
+      expect(given.json.ownPlan).toMatchObject({ plan: 'studio' })
+      expect((await call('/v1/studio/usage', { token: owner })).json).toMatchObject({ storage: 'frameline', photosLimit: 100_000 })
+      const here = await upload(made.json.id)
+      expect(here.status).toBe(201)
+      expect(here.json.mode).not.toBe('drive')
+      expect((await call(`/v1/public/events/${g.shortId}`)).json.settings.guestUploads).toBe(true)
+
+      expect((await api('/plan', await tok(), { plan: null })).json.ownPlan).toBeNull()
+      expect((await call('/v1/studio/usage', { token: owner })).json.storage).toBe('drive')
+      expectProblem(await api('/plan', await mint({ purpose: 'api' }), { plan: 'pro' }), 409, 'partner_studio_not_set_up')
+    })
+  })
+
+  it('SA_DRIVE_ONLY off: storage here stays open, but a covered import still leaves the original in Drive', async () => {
+    await withDrive(async () => {
+      bag.SA_DRIVE_ONLY = 'off'
+      try {
+        const cid = uid()
+        const sub = uid()
+        await connected(cid, sub, { plan: 'Pro', until, photos: 25000 })
+        const tok = () => mint({ cid, sub, purpose: 'api' })
+        expect((await api('/studio', await tok())).json.drive.only).toBe(false)
+        const start = await api('/events/cover-1/drive-imports', await tok(), { name: 'Wedding', quality: 'web', items: items(1) })
+        expect((await env.DB.prepare('SELECT covered FROM drive_imports WHERE id = ?').bind(start.json.id).first<{ covered: number }>())?.covered).toBe(1)
+        // Without a cover, Frameline's own quota as before.
+        await post('/cover', await mint({ cid, sub, purpose: 'api', cover: null }))
+        const own = await api('/events/cover-1/drive-imports', await tok(), { name: 'More', quality: 'web', items: items(2) })
+        expect((await env.DB.prepare('SELECT covered FROM drive_imports WHERE id = ?').bind(own.json.id).first<{ covered: number }>())?.covered).toBe(0)
+      } finally { delete bag.SA_DRIVE_ONLY }
     })
   })
 

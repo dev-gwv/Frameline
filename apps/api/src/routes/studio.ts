@@ -19,6 +19,7 @@ import { getMailer } from '../services/mailer'
 import { normalizeEmail } from '../services/provisioning'
 import { emit } from '../services/realtime'
 import { coverOf } from '../services/sa-cover'
+import { driveOnly } from '../services/storage-plan'
 import { inIds } from '../lib/sql'
 import { countInviteMail } from '../services/mail-limits'
 
@@ -132,7 +133,7 @@ studioRoutes.openapi(createRoute({
   const db = getDb(c.env.DB)
   const { studioId, role } = membershipOf(c)
   const cover = await coverOf(db, studioId)
-  return c.json({ ...usageOut(await loadStudio(db, studioId)), ...(role === 'uploader' ? { walletCredits: 0 } : {}), ...(cover ? { saCover: cover } : {}) }, 200)
+  return c.json({ ...usageOut(await loadStudio(db, studioId)), ...(role === 'uploader' ? { walletCredits: 0 } : {}), ...(cover ? { saCover: cover } : {}), storage: await driveOnly(c.env, db, studioId) ? 'drive' as const : 'frameline' as const }, 200)
 })
 
 studioRoutes.openapi(createRoute({

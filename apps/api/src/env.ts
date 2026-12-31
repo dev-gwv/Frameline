@@ -77,6 +77,8 @@ export interface Env {
   SUPPORT_CALL_URL?: string
   /** `off` switches the AI features (face finding, selfie search) off everywhere; see lib/features.ts. */
   AI_FEATURES?: string
+  /** `off`: Studio AutoPilot studios without a Frameline plan may still keep full-size photos here (services/storage-plan.ts). */
+  SA_DRIVE_ONLY?: string
   /** Where gallery-changed notices go (Studio AutoPilot's /webhooks/frameline). Unset: no notices are queued. */
   STUDIOAUTOPILOT_WEBHOOK_URL?: string
   /** The company on studios' GST invoices. Name and GSTIN both unset: no invoices are offered (see GET /v1/meta). */
@@ -118,6 +120,8 @@ export interface ProcessPhotoJob {
   watermark?: boolean
   /** `key` is the 2048 px web copy: the original is in the studio's Google Drive, not R2 (services/add-photos.ts). */
   webOnly?: boolean
+  /** The original came from the studio's Drive and is only here for processing: deleted once it is done (services/processor.ts). */
+  staged?: boolean
   /** How many times a `webOnly` job has waited for its web copy to arrive. */
   webWaits?: number
   /** How many times it was put back because the processor couldn't be reached. */

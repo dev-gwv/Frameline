@@ -107,6 +107,8 @@ function TopLink({ to, active, children }: { to: string; active: boolean; childr
 function PhotosPill() {
   const usage = useUsage().data
   if (!usage) return <span className="hidden h-[30px] w-[210px] rounded-full bg-sunk lg:block" aria-hidden />
+  // Frameline's own photo count means nothing to a studio whose photos stay in its Drive.
+  if (usage.storage === 'drive') return null
   const pct = fmt.pct(usage.photosUsed, usage.photosLimit)
   return (
     <Link to="/plan" className="hidden items-center gap-2 rounded-full border border-line bg-surface px-3 py-[5px] text-[12px] font-bold text-ink-2 hover:border-line-2 hover:text-ink lg:inline-flex"

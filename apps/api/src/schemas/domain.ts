@@ -85,6 +85,7 @@ export const Usage = z.object({
   renewalMultiplier: z.number(),
   saCover: z.object({ plan: z.string(), until: z.string(), photos: z.number().int(), used: z.number().int(), active: z.boolean() }).optional()
     .openapi({ description: 'What the studio\'s Studio AutoPilot plan covers: Google Drive imports and their galleries, up to `photos` kept, until `until`. Absent when Studio AutoPilot never sent one.' }),
+  storage: z.enum(['frameline', 'drive']).optional().openapi({ description: '`drive`: a Studio AutoPilot studio without a Frameline plan. Full-size photos stay in its own Google Drive (uploads need Drive connected), and guest uploads are off. `frameline`: it may keep full-size photos here.' }),
 }).openapi('Usage')
 
 export const EventSettings = z.object({

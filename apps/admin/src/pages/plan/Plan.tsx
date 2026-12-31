@@ -42,7 +42,8 @@ export default function Plan() {
   if (isError) return <Page title="Plan and billing"><QueryError error={error} retry={() => refetch()} what="your plan" /></Page>
 
   // Nothing renews by itself (no saved card), so a paid plan says "valid till"; the trial says it is one.
-  const subtitle = !usage ? ' ' : usage.trial
+  const driveOnly = usage?.storage === 'drive'
+  const subtitle = !usage ? ' ' : driveOnly ? 'Galleries from your Google Drive, with Studio AutoPilot' : usage.trial
     ? `${trialLine(usage, payments)} · ${fmt.count(usage.photosLimit)} photos`
     : `${plan.name} · ${fmt.count(plan.photos)} photos a ${usage.period === 'yearly' ? 'year' : 'quarter'} · valid till ${fmt.date(usage.validTill)}`
   const flag = (k: string) => params.get(k) === '1'
@@ -51,7 +52,12 @@ export default function Plan() {
   return (
     <Page title="Plan and billing" subtitle={subtitle}
       actions={<Segmented value={period} onChange={setPeriod} options={[{ value: 'yearly', label: SAVING > 0 ? `Yearly · save ${SAVING}%` : 'Yearly' }, { value: 'quarterly', label: 'Quarterly' }]} />}>
-      {isLoading || !usage ? <Skeleton className="mb-4 h-[110px] rounded-card" /> : (
+      {isLoading || !usage ? <Skeleton className="mb-4 h-[110px] rounded-card" /> : driveOnly ? (
+        <Card className="mb-4">
+          <b className="block text-[15px]">Your full-size photos stay in your own Google Drive</b>
+          <p className="mt-1 text-[13.5px] text-ink-2">Links, PINs, QR codes, selfie search, albums, watermark and downloads are all included. Choose a plan below if you want us to store full-size photos and let guests add their own.</p>
+        </Card>
+      ) : (
         <Card className="mb-4 grid items-center gap-5 md:grid-cols-[1.2fr_1fr_auto] md:gap-6">
           <div>
             <b className="block text-[15px]">Photos used</b>
@@ -89,7 +95,7 @@ export default function Plan() {
 
       <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
         {PLANS.map((p) => {
-          const current = !!usage && p.id === plan.id && period === usage.period && !usage.trial
+          const current = !!usage && p.id === plan.id && period === usage.period && !usage.trial && !driveOnly
           const popular = p.id === 'pro'
           const lower = p.pricePerYear < plan.pricePerYear
           return (

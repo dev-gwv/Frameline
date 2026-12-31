@@ -5,7 +5,8 @@ open a link (+ PIN), browse, download and buy. It is also **Studio AutoPilot's g
 studioautopilot.in, repo dev-gwv/platform, local `E:\BuildOurs\IPC Studios CRM`), joined by sign-in and links,
 never merged. Billing stays Frameline's own (its wallet and plans), with one exception: **Studio AutoPilot's Pro and
 Studio Max plans and its trial cover Google Drive imports and the galleries made from them**, up to a number of
-photos kept (owner, 17 Nov; see "Studio AutoPilot's cover" below). **Buying is a conversation**: the Plan page's buy
+photos kept (owner, 17 Nov; see "Studio AutoPilot's cover" below). **That is all they cover** (owner, 31 Dec): storage
+here needs a Frameline plan bought separately (see "Drive only" below). **Buying is a conversation**: the Plan page's buy
 buttons are **WhatsApp us** (`pages/plan/talkToUs.ts`, SUPPORT_WHATSAPP else 91 91091 92065), the team sets it up.
 
 Read this before changing anything. When the owner gives a standing instruction, add it here.
@@ -95,9 +96,19 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   the studio (`studios.sa_cover_*`); `POST .../cover` exists so Give plan there can push it at once. While the cover
   is active a Drive import (`startImport`, `drive_imports.covered`, `photos.covered`) counts photos **kept**
   against it (deleting frees room), one per photo, and never touches `photosUsed` or Frameline's trial; full is
-  402 `cover_full` with words that say WhatsApp. Uploads from a computer or phone stay on Frameline's own plan. An
-  ended or null cover falls back to Frameline's quota. `GET .../studio` and `/v1/studio/usage` (`saCover`) report
+  402 `cover_full` with words that say WhatsApp. Uploads from a computer count here too once
+  "Drive only" (next) is on. An ended or null cover then adds nothing (before: Frameline's quota). `GET .../studio` and `/v1/studio/usage` (`saCover`) report
   it; the Plan page shows it with **Ask for more photos**.
+- **Drive only** (owner, 31 Dec; `services/storage-plan.ts`): a studio linked to Studio AutoPilot without a running
+  Frameline plan keeps full-size photos in its own Drive; we keep the 2048 px copy. Uploads from a computer go into its
+  Drive (counted on the cover), guest uploads are off (existing ones stay visible), no cover = no new photos (402
+  `cover_none`), storage here = 402 `storage_plan`. `Usage.storage` ('drive') drives the studio app
+  (`useDriveOnly`, `DriveFirst.tsx`); `drive.only` tells Studio AutoPilot. The team gives or takes back a Frameline
+  plan from Studio AutoPilot's Studio Access Manager (`POST .../plan`). Studios that joined Frameline directly are
+  untouched. **Switch: wrangler var `SA_DRIVE_ONLY`, "off" until the owner has told the active studios; then "on".**
+- **An imported original is here only while it is processed** (31 Dec, on whatever the switch says): `storage: drive` +
+  `source: drive` photos are copied to R2, faces found in the full-size file, then the original and the 3072 copy are
+  deleted (`dropStaged`; `sweepStaged` daily for the leftovers). Imports before that keep their copy.
 - **Frameline inside Studio AutoPilot** (4 Nov): Projects → **Gallery app** (`/galleries/app` there) frames the
   studio site, signed in by a fresh `sso` link each load (its `POST /galleries/app/open`, projects edit, any `to`
   path). Works because the admin keeps its session in the frame's own (partitioned) localStorage, not cookies.

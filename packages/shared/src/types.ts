@@ -82,6 +82,8 @@ export interface Usage {
    * kept, until when. Absent for a studio Studio AutoPilot never sent a cover for.
    */
   saCover?: { plan: string; until: string; photos: number; used: number; active: boolean }
+  /** `drive`: full-size photos stay in the studio's own Google Drive (Studio AutoPilot, no Frameline plan). */
+  storage?: 'frameline' | 'drive'
 }
 
 export interface EventSettings {

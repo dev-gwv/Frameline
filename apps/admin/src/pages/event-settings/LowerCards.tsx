@@ -5,7 +5,7 @@ import { fmt, type EventHost, type HostAccess } from '@frameline/shared'
 import { Avatar, Button, Chip, ConfirmDialog, Meter, Modal, SettingRow, Skeleton, Toggle, Menu, useToast } from '@frameline/ui'
 import { errorMessage, useApi, useServerFeatures } from '../../lib/api'
 import { GoogleDriveIcon, driveFolderUrl } from '../../lib/drive'
-import { useDrive, usePrices, useStoreSettings } from '../../lib/queries'
+import { useDrive, useDriveOnly, usePrices, useStoreSettings } from '../../lib/queries'
 import { galleryUrl, useModalParam } from '../../lib/url'
 import { PriceRows, pricesValid } from '../sell/Prices'
 import { AddHostModal } from './HostModal'
@@ -232,6 +232,7 @@ export function StorageCard({ event }: CardProps) {
   const { drive: available, driveImport } = useServerFeatures()
   const m = useModalParam()
   const drive = useDrive(available)
+  const driveOnly = useDriveOnly()
   const [saving, setSaving] = useState(false)
   if (!available) return null
   const d = drive.data
@@ -243,7 +244,10 @@ export function StorageCard({ event }: CardProps) {
   }
   return (
     <SettingsCard id="storage" title="Google Drive">
-      {ready ? (
+      {ready && driveOnly ? (
+        <SettingRow icon={<HardDrive size={15} />} title="Full-size photos stay in your Google Drive"
+          description={<>Uploads go to Frameline → {event.name} in {d.email}’s Drive; imported photos stay where they are. Guests see a sharp 2048 px copy.</>} />
+      ) : ready ? (
         <SettingRow
           icon={<HardDrive size={15} />} title="Keep originals in Google Drive"
           description={inDrive

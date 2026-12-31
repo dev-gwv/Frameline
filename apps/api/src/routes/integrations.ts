@@ -1,6 +1,7 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import type { Context } from 'hono'
-import { and, count, desc, eq, isNull, like } from 'drizzle-orm'
+import { and, count, desc, eq, isNull, like, sql } from 'drizzle-orm'
+import { PLANS, TRIAL_PHOTOS } from '@frameline/shared'
 import type { AppEnv } from '../env'
 import { getDb, schema } from '../db/client'
 import { AppError, NotConfigured, NotFound, Unauthorized } from '../lib/errors'
@@ -17,6 +18,7 @@ import { expandPicked, pickerConfig, startImport, stopImport } from '../services
 import { importOut } from '../services/drive-import'
 import { DriveImportSchema, DriveItemSchema, DrivePickerSchema, ImportInput } from './drive'
 import { coverOf, saveCover } from '../services/sa-cover'
+import { driveOnly } from '../services/storage-plan'
 
 /**
  * Studio AutoPilot, the studio-management app, opens Frameline as its gallery add-on.
@@ -198,7 +200,7 @@ integrationRoutes.openapi(createRoute({
     const l = schema.partnerLinks
     await db.delete(l).where(and(eq(l.provider, STUDIO_AUTOPILOT), eq(l.kind, 'event'), eq(l.externalId, key), eq(l.localId, stale))).run()
   }
-  const made = await createEvent(db, studioId, {
+  const made = await createEvent(c.env, db, studioId, {
     name: input.name, date: input.date, city: input.city, type: input.type, preset: 'private-family', guestUploadLimit: 300,
     overrides: SA_GALLERY, originalsIn: input.originalsIn,
   })
@@ -272,7 +274,11 @@ const PartnerStudio = z.object({
     defaultForNewEvents: z.boolean(),
     /** The admin page to connect or manage Drive (an sso `to`). */
     settingsPath: z.string(),
+    /** Full-size photos always stay in the studio's Drive: no storage here without a Frameline plan. */
+    only: z.boolean(),
   }),
+  /** The Frameline plan the team gave the studio (storage here, guest uploads); null without one. */
+  ownPlan: z.object({ plan: z.string(), until: z.string() }).nullable(),
 }).openapi('PartnerStudio')
 
 /** Drive as Studio AutoPilot shows it; a studio not set up here yet has no connection. */
@@ -282,7 +288,7 @@ async function driveOut(c: Context<AppEnv>, studioId: string | null) {
     available: driveConfigured(c.env), importAvailable: drivePickerOn(c.env),
     connected: !!conn && conn.status !== 'revoked', needsReconnect: conn?.status === 'revoked',
     email: conn?.email ?? null, defaultForNewEvents: !!conn && conn.status !== 'revoked' && conn.defaultForNewEvents,
-    settingsPath: '/settings/drive',
+    settingsPath: '/settings/drive', only: studioId ? await driveOnly(c.env, getDb(c.env.DB), studioId) : c.env.SA_DRIVE_ONLY !== 'off',
   }
 }
 
@@ -296,7 +302,7 @@ integrationRoutes.openapi(createRoute({
   const adminUrl = c.env.APP_URL.replace(/\/$/, '')
   const studioId = await linkedId(db, 'studio', claims.cid)
   const [s] = studioId ? await db.select().from(schema.studios).where(eq(schema.studios.id, studioId)).limit(1) : []
-  if (!s) return c.json({ linked: false, studioName: null, plan: null, validTill: null, walletRupees: null, photosUsed: null, photosLimit: null, cover: null, galleries: 0, adminUrl, drive: await driveOut(c, null) }, 200)
+  if (!s) return c.json({ linked: false, studioName: null, plan: null, validTill: null, walletRupees: null, photosUsed: null, photosLimit: null, cover: null, galleries: 0, adminUrl, drive: await driveOut(c, null), ownPlan: null }, 200)
   const l = schema.partnerLinks
   const e = schema.events
   const [{ n }] = await db.select({ n: count() }).from(l).innerJoin(e, eq(e.id, l.localId))
@@ -307,7 +313,33 @@ integrationRoutes.openapi(createRoute({
     // (Studio AutoPilot would say "plan ended, renew it" about something that hasn't ended).
     validTill: paymentsOn(c.env) ? s.validTill : null, walletRupees: s.walletPaise / 100,
     photosUsed: s.photosUsed, photosLimit: s.photosLimit, cover: await coverOf(db, s.id), galleries: n, adminUrl, drive: await driveOut(c, s.id),
+    ownPlan: ownPlanOf(s),
   }, 200)
+})
+
+const ownPlanOf = (s: Pick<typeof schema.studios.$inferSelect, 'planId' | 'onTrial' | 'validTill'>) =>
+  (s.onTrial || Date.parse(s.validTill) < Date.now() ? null : { plan: s.planId, until: s.validTill })
+
+integrationRoutes.openapi(createRoute({
+  method: 'post', path: '/integrations/studioautopilot/plan', tags: ['Integrations'], summary: 'Give the company\'s studio a Frameline plan, or take it back',
+  description: 'The team sells Frameline plans on WhatsApp and sets them in Studio AutoPilot\'s Studio Access Manager. A plan gives a year of storage here and guest uploads; `plan: null` puts the studio back on Google Drive only (its photos stay). 409 `partner_studio_not_set_up` until the owner has opened a gallery once.',
+  request: { body: body(z.object({ plan: z.enum(['starter', 'studio', 'pro', 'agency']).nullable() })) },
+  responses: { 200: json(z.object({ ownPlan: PartnerStudio.shape.ownPlan })), ...problems(401, 409, 422, 501) },
+}), async (c) => {
+  const claims = await claimsFrom(c, bearerOf(c), 'api')
+  const db = getDb(c.env.DB)
+  const studioId = await linkedId(db, 'studio', claims.cid)
+  if (!studioId) throw new AppError(409, 'partner_studio_not_set_up', 'Not set up yet', 'The studio’s owner needs to open a gallery once first.')
+  const plan = PLANS.find((p) => p.id === c.req.valid('json').plan)
+  await db.update(schema.studios).set(plan
+    ? { planId: plan.id, planPeriod: 'yearly', photosLimit: plan.photos, onTrial: false, validTill: new Date(Date.now() + 365 * 86_400_000).toISOString() }
+    : { planId: 'starter', onTrial: true, photosLimit: TRIAL_PHOTOS, validTill: new Date().toISOString() }).where(eq(schema.studios.id, studioId)).run()
+  // Back to Drive only: new files have nowhere else to go.
+  if (!plan) await db.update(schema.events).set({ originalsIn: 'drive' }).where(and(eq(schema.events.studioId, studioId), sql`EXISTS (SELECT 1 FROM drive_connections WHERE studio_id = ${studioId})`)).run()
+  audit(c, 'plan.set', { type: 'studio', id: studioId }, { plan: plan?.id ?? null, via: STUDIO_AUTOPILOT })
+  emit(c, studioId, 'studio', 'usage', 'events')
+  const [s] = await db.select().from(schema.studios).where(eq(schema.studios.id, studioId)).limit(1)
+  return c.json({ ownPlan: ownPlanOf(s) }, 200)
 })
 
 integrationRoutes.openapi(createRoute({

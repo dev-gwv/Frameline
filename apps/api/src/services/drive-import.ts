@@ -14,6 +14,8 @@ import { objectKey } from './storage'
 /**
  * Google Drive imports: picked files are copied into R2 by the photo queue, ten per `drive-import` message, and
  * become ordinary photos (`source: drive`, `driveFileId` set so the same file is never imported twice).
+ * When the original stays in the studio's Drive (`covered` imports, or an event that keeps originals there) the copy
+ * is only for processing: `storage: drive` from the start, and the full-size file goes once faces are found.
  */
 
 export const IMPORT_BATCH = 10
@@ -147,6 +149,7 @@ export async function runDriveImport(env: Env, job: DriveImportJob, attempt = MA
   const planRoom = !studio ? 0 : imp.covered ? studio.coverPhotos - await coveredUsed(db, imp.studioId) : studio.limit - studio.used
   let room = Math.min(planRoom, (ev.photoLimit - ev.photoCount) * unit)
 
+  const inDrive = imp.covered || ev.originalsIn === 'drive'
   const byAlbum = new Map<string, { item: ItemRow; file: StoredFile }[]>()
   /** What has been copied so far goes in before the message is tried again, or its files would be left behind in R2. */
   const keepAndRetry = async (e: unknown): Promise<never> => {
@@ -178,6 +181,7 @@ export async function runDriveImport(env: Env, job: DriveImportJob, attempt = MA
       const meta = file.imageMediaMetadata
       const stored: StoredFile = {
         photoId, filename: file.name, size, key, width: meta?.width, height: meta?.height, capturedAt: exifTime(meta?.time), driveFileId: file.id, webCopy,
+        ...(inDrive ? { storage: 'drive' as const } : {}),
       }
       byAlbum.set(it.albumId, [...(byAlbum.get(it.albumId) ?? []), { item: it, file: stored }])
       already.add(file.id)
