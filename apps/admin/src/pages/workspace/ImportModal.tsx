@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CheckCircle2, ChevronDown, CircleSlash, Folder, HardDriveDownload, Image as ImageIcon, XCircle } from 'lucide-react'
-import { SAMPLE_DRIVE, fmt, type Album, type DriveExpandResult, type DriveImportInput, type PhotoEvent } from '@frameline/shared'
+import { SAMPLE_DRIVE, fmt, type Album, type DriveExpandResult, type DriveImport, type DriveImportInput, type PhotoEvent } from '@frameline/shared'
 import { Button, Chip, EmptyState, Meter, Modal, RadioCardGroup, TabBar, Toggle, cn, useToast } from '@frameline/ui'
 import { API_URL, errorMessage, useApi } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { GoogleDriveIcon, startDriveConnect } from '../../lib/drive'
 import { embedded, openOutside } from '../../lib/embed'
+import { confirmFirst } from '../../lib/confirm'
 import { useAction, useDrive, useDriveImports } from '../../lib/queries'
 import { useGalleryKind } from '../../lib/gallery-kind'
 import { pickFromDrive } from './drivePicker'
-import { DriveFirst, useDriveFirst } from './DriveFirst'
+import { NoPlan, useNoPlan } from './NoPlan'
 import { photosLabel } from './lib'
 
 type Tab = 'new' | 'running' | 'past'
@@ -37,7 +38,7 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
   // A Drive gallery keeps full-size photos in Drive; so will an empty one nobody chose for (its first photos decide).
   const light = useGalleryKind(event).light || (!event.photosFrom && event.photoCount === 0)
   // Their Studio AutoPilot plan has no galleries, or ended: said before anything is picked.
-  const noPlan = useDriveFirst(open) === 'plan'
+  const noPlan = useNoPlan()
   const [tab, setTab] = useState<Tab>('new')
   useEffect(() => { if (open) setTab(initialTab === 'running' || initialTab === 'past' ? initialTab : 'new') }, [open, initialTab])
   const into = albums.find((a) => a.id === albumId && a.kind === 'album')
@@ -52,6 +53,10 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
   const regular = albums.filter((a) => a.kind === 'album')
   const running = (imports.data ?? []).filter((i) => i.status === 'running')
   const past = (imports.data ?? []).filter((i) => i.status !== 'running')
+  // The import started from this window, once it has ended.
+  const [startedId, setStartedId] = useState<string | null>(null)
+  useEffect(() => { if (!open) setStartedId(null) }, [open])
+  const finished = past.find((i) => i.id === startedId && i.status === 'done' && i.done > 0)
 
   /** Adds to what's already picked (Google's window holds one folder at a time). `folder`: photos picked inside it. */
   const expand = async (ids: string[], folder?: { id: string; name: string }) => {
@@ -119,8 +124,19 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
     return api.startDriveImport(event.id, { name: groups.length > 1 ? `${first} and ${groups.length - 1} more` : first, quality, watermark, items })
   }, {
     error: 'Couldn’t start the import',
-    onSuccess: () => { setPicked(null); setNames({}); setTab('running') },
+    onSuccess: (j) => { setPicked(null); setNames({}); setStartedId(j.id); setTab('running') },
   })
+  const askStop = async (j: DriveImport) => {
+    if (await confirmFirst({ title: 'Stop this import?', body: `${fmt.count(j.done)} of ${photosLabel(j.total)} are in and stay in the gallery. The rest won’t come in, but you can import them again later.`, confirmLabel: 'Stop import', danger: true })) stop.mutate(j.id)
+  }
+  /** Closing with photos picked and not imported loses the picks: asked first. */
+  const shut = async (v: boolean) => {
+    if (!v && picked && toImport > 0 && !begin.isPending) {
+      if (!(await confirmFirst({ title: 'Close without importing?', body: `You picked ${photosLabel(toImport)} that haven’t been imported yet.`, confirmLabel: 'Close', danger: true }))) return
+      setPicked(null); setNames({})
+    }
+    onOpenChange(v)
+  }
   const stop = useAction((id: string) => api.cancelDriveImport(id), { success: 'Import stopped', error: 'Couldn’t stop the import' })
 
   const d = drive.data
@@ -140,7 +156,7 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
     }
   }
   return (
-    <Modal open={open && !inPicker} onOpenChange={onOpenChange} title="Import from Google Drive" width={620}
+    <Modal open={open && !inPicker} onOpenChange={(v) => void shut(v)} title="Import from Google Drive" width={620}
       footer={tab === 'new' && picked ? <>
         <Button variant="ghost" onClick={() => { setPicked(null); setNames({}) }}>Start again</Button>
         <Button loading={choosing} onClick={() => void choose()}>Add more photos</Button>
@@ -152,7 +168,7 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
         { value: 'past', label: 'Past' },
       ]} />
 
-      {tab === 'new' && noPlan && <DriveFirst why="plan" returnTo={`/events/${event.id}?modal=import`} />}
+      {tab === 'new' && noPlan && <NoPlan />}
 
       {tab === 'new' && !noPlan && notReady && (
         <EmptyState icon={<GoogleDriveIcon size={26} />}
@@ -264,12 +280,16 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
       )}
 
       {tab === 'running' && (!running.length ? (
-        <EmptyState icon={<HardDriveDownload size={22} />} title="Nothing importing right now" body="Imports keep going after you close this window." action={<Button onClick={() => setTab('new')}>Start an import</Button>} />
+        finished ? (
+          <EmptyState icon={<CheckCircle2 size={22} />} title={`${photosLabel(finished.done)} ${finished.done === 1 ? 'is' : 'are'} in`}
+            body={[finished.skipped ? `${fmt.count(finished.skipped)} were already here or couldn’t be used.` : '', finished.failed ? `${fmt.count(finished.failed)} didn’t come in: see Past.` : '', 'Guests can see them now.'].filter(Boolean).join(' ')}
+            action={<div className="flex flex-wrap justify-center gap-2"><Button onClick={() => setTab('new')}>Import more</Button><Button variant="primary" onClick={() => onOpenChange(false)}>See the photos</Button></div>} />
+        ) : <EmptyState icon={<HardDriveDownload size={22} />} title="Nothing importing right now" body="Imports keep going after you close this window." action={<Button onClick={() => setTab('new')}>Start an import</Button>} />
       ) : running.map((j) => (
         <div key={j.id} className="rounded-[10px] border border-line px-3.5 py-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <b className="text-[13.5px]">{j.name}</b>
-            <Button size="sm" variant="danger" loading={stop.isPending && stop.variables === j.id} onClick={() => stop.mutate(j.id)}>Stop import</Button>
+            <Button size="sm" variant="danger" loading={stop.isPending && stop.variables === j.id} onClick={() => void askStop(j)}>Stop import</Button>
           </div>
           <Meter value={j.done + j.skipped + j.failed} max={j.total || 1} className="my-2" label={`${j.done} of ${j.total} imported`} />
           <div className="text-[12.5px] text-ink-2 tnum">

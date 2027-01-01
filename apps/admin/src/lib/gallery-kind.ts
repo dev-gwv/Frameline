@@ -5,7 +5,8 @@ import { useDriveOnly } from './queries'
 /**
  * Two kinds of gallery that never mix (owner, 1 Jan 2027): a **Drive gallery** takes photos from Google Drive only, a
  * **storage gallery** takes uploads only. Events from before the split take both; a new one nobody chose for becomes
- * whichever its first photos are. A studio on Studio AutoPilot without a Frameline plan has only Drive galleries.
+ * whichever its first photos are. A studio on Studio AutoPilot without a Frameline plan has only Drive
+ * galleries and never uploads from a computer, old galleries included: say so with `ask('upload')` (lib/ask.ts).
  */
 type Kinded = Pick<PhotoEvent, 'photosFrom' | 'photoCount'>
 
@@ -19,9 +20,8 @@ export interface GalleryKind {
 }
 
 export function kindOf(e: Kinded, driveOnly: boolean, driveImport: boolean): GalleryKind {
-  const undecided = !e.photosFrom && e.photoCount === 0
   return {
-    upload: e.photosFrom !== 'drive' && !(driveOnly && (e.photosFrom === 'computer' || undecided)),
+    upload: !driveOnly && e.photosFrom !== 'drive',
     drive: driveImport && e.photosFrom !== 'computer',
     light: driveOnly || e.photosFrom === 'drive',
   }

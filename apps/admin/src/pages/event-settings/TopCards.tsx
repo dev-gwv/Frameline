@@ -3,8 +3,8 @@ import { CheckCheck, Download, Droplet, EyeOff, ImageIcon, KeyRound, ScanFace, S
 import { FEATURES, fmt, withoutAi } from '@frameline/shared'
 import { Button, ConfirmDialog, Input, Meter, SettingRow, Toggle, useToast } from '@frameline/ui'
 import { errorMessage, useApi, useServerFeatures } from '../../lib/api'
+import { ask } from '../../lib/ask'
 import { useDriveOnly, useEventStats, useGuests } from '../../lib/queries'
-import { useTalkToUs } from '../plan/talkToUs'
 import { fullPinMatters, useFullAccessPin } from '../workspace/share/fullAccessPin'
 import { MoreOptions, SettingsCard, TextLink, ToggleRow, type CardProps } from './parts'
 
@@ -136,7 +136,6 @@ const MAX_LIMIT = 5000
 export function GuestUploadsCard({ event, set }: CardProps) {
   const s = event.settings
   const driveOnly = useDriveOnly()
-  const talk = useTalkToUs()
   const [limit, setLimit] = useState(String(s.guestUploadLimit))
   useEffect(() => setLimit(String(s.guestUploadLimit)), [s.guestUploadLimit])
   const n = Number(limit)
@@ -146,7 +145,7 @@ export function GuestUploadsCard({ event, set }: CardProps) {
     return (
       <SettingsCard id="guest-uploads" title="Guest uploads">
         <SettingRow icon={<Upload size={15} />} title="Guests adding their own photos" description="Comes with a Frameline plan, because those photos are stored with us."
-          control={<Button size="sm" className="max-sm:h-10" onClick={() => talk('a Frameline plan with guest uploads')}>WhatsApp us</Button>} />
+          control={<Button size="sm" className="max-sm:h-10" onClick={() => ask('guests')}>How to get it</Button>} />
       </SettingsCard>
     )
   }

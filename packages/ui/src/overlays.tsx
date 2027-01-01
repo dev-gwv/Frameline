@@ -5,7 +5,7 @@ import * as TooltipPrimitive from '@radix-ui/react-tooltip'
 import { X, CheckCircle2, AlertTriangle, Info } from 'lucide-react'
 import { Button, cn } from './primitives'
 
-const overlayCls = 'fixed inset-0 z-40 bg-[rgba(18,14,9,.45)] animate-[fl-fade-in_150ms_ease-out]'
+const overlayCls = 'fixed inset-0 z-50 bg-[rgba(18,14,9,.45)] animate-[fl-fade-in_150ms_ease-out]'
 
 /* ---------------- Modal ---------------- */
 /**

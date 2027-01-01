@@ -96,16 +96,16 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   the studio (`studios.sa_cover_*`); `POST .../cover` exists so Give plan there can push it at once. While the cover
   is active a Drive import (`startImport`, `drive_imports.covered`, `photos.covered`) counts photos **kept**
   against it (deleting frees room), one per photo, and never touches `photosUsed` or Frameline's trial; full is
-  402 `cover_full` with words that say WhatsApp. Uploads from a computer count here too once
-  "Drive only" (next) is on. An ended or null cover then adds nothing (before: Frameline's quota). `GET .../studio` and `/v1/studio/usage` (`saCover`) report
+  402 `cover_full` with words that say WhatsApp. An ended or null cover then adds nothing (before: Frameline's quota). `GET .../studio` and `/v1/studio/usage` (`saCover`) report
   it; the Plan page shows it with **Ask for more photos**.
 - **Drive only** (owner, 31 Dec; `services/storage-plan.ts`): a studio linked to Studio AutoPilot without a running
-  Frameline plan keeps full-size photos in its own Drive; we keep the 2048 px copy. Uploads from a computer go into its
-  Drive (counted on the cover), guest uploads are off (existing ones stay visible), no cover = no new photos (402
+  Frameline plan keeps full-size photos in its own Drive; we keep the 2048 px copy. **Google Drive import is the only way
+  in** (owner, 1 Jan 2027: "dont give the storage option and upload from computer option"): uploads from a computer are refused in
+  every gallery, older ones too (402 `storage_plan`), guest uploads are off (existing ones stay visible), no cover = no new photos (402
   `cover_none`), storage here = 402 `storage_plan`. `Usage.storage` ('drive') drives the studio app
   (`useDriveOnly`, `DriveFirst.tsx`); `drive.only` tells Studio AutoPilot. The team gives or takes back a Frameline
   plan from Studio AutoPilot's Studio Access Manager (`POST .../plan`). Studios that joined Frameline directly are
-  untouched. **Switch: wrangler var `SA_DRIVE_ONLY`, "off" until the owner has told the active studios; then "on".**
+  untouched. **Switch: wrangler var `SA_DRIVE_ONLY`, "on" since 1 Jan 2027.**
 - **Drive galleries and storage galleries never mix** (owner, 1 Jan 2027: "keep the import drive feature seperate and
   standalone ... from the normal storage"; migration 0021, `services/gallery-kind.ts`). `events.photos_from`: `drive` =
   photos from Google Drive only (original stays there, 2048 px copy here, one photo each on the plan, no guest uploads);
@@ -114,6 +114,11 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   while empty (`PUT /events/:id/photos-from`). Drive-only studios always get `drive`. Studio app: **Drive galleries**
   (`/drive`) beside Events, `lib/gallery-kind.ts` (`useGalleryKind`) decides which buttons show, and the wrong `?modal=` opens
   the right window. Studio AutoPilot sends and reads `photosFrom`.
+- **Limits and risky steps are dialogs, never a dead end or a bare toast** (owner, 1 Jan 2027: "proper dialog boxes and prompts
+  in the site where they are needed"). Not in the plan: `ask(kind)` (`apps/admin/src/lib/ask.ts`, shown by `layout/LimitDialog.tsx`;
+  server refusals land there through `askForError` in `useAction`). "Are you sure?": `await confirmFirst({...})` (`lib/confirm.ts`):
+  archive, trash, delete album, several photos at once, stop an import, close with photos picked, change the kind, sign out while
+  uploading. Undo toasts stay. Never give our costs or the cover numbers as the reason.
 - **An imported original is here only while it is processed** (31 Dec, on whatever the switch says): `storage: drive` +
   `source: drive` photos are copied to R2, faces found in the full-size file, then the original and the 3072 copy are
   deleted (`dropStaged`; `sweepStaged` daily for the leftovers). Imports before that keep their copy.
@@ -318,6 +323,8 @@ galleries made from its test projects "QA Test Project" (Drive on, 8 photos impo
 and "QA Test Enquiry project" (Drive off, empty). Screenshots: `docs/demo/studio-autopilot-drive/`.
 23 Dec: event "Claude QA - Drive 120" (`ev_j6cg4jdbvjj4`, PIN 5283, full-size photos in the owner's Drive, 120 + 62 generated
 photos), and the 120 imported into the QA event's album "From Google Drive". 24 Dec: the same 182 imported through Studio AutoPilot into its "QA Test Enquiry project" (gallery B7692F4).
+1 Jan 2027: event "Claude QA - Drive gallery 1 Jan" (`ev_7b67h4kfkxcn`, gallery 3410CA4, no PIN, 3 photos) from the folder "Frameline
+test" made in the Drive of "Developer Grateful's Studio".
 31 Dec: event "Claude QA - Drive light" (`ev_ghvuqiz68giq`, PIN 1576, 3 photos from the Drive test folder): live check that an
 import keeps only the 2048 px copy.
 

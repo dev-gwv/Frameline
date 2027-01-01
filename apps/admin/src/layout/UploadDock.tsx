@@ -3,6 +3,7 @@ import { CheckCircle2, ChevronDown, ChevronUp, Pause, Play, RotateCcw, WifiOff, 
 import { ApiError, fmt, type ID, type UploadFile, type UploadOptions } from '@frameline/shared'
 import { Button, Meter, cn, useToast } from '@frameline/ui'
 import { errorMessage, useApi } from '../lib/api'
+import { askForError } from '../lib/ask'
 
 /**
  * Global upload queue. Uploads keep running while the photographer moves around the app; the dock
@@ -104,7 +105,7 @@ export function UploadProvider({ children }: { children: ReactNode }) {
         } catch (e) {
           if (networkError(e)) { patch(id, { state: 'offline' }); return } // resumes on `online`
           patch(id, { state: 'stopped', error: errorMessage(e) })
-          toast.error(`Upload to ${j.albumName} stopped`, errorMessage(e))
+          if (!askForError(e)) toast.error(`Upload to ${j.albumName} stopped`, errorMessage(e))
           return
         }
         w.next = Math.min(w.files.length, w.next + batch.length)

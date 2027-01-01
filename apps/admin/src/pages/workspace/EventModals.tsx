@@ -1,8 +1,10 @@
+import { useEffect } from 'react'
 import { ScanFace } from 'lucide-react'
 import { fmt, type PhotoEvent } from '@frameline/shared'
 import { Button, Meter, Modal } from '@frameline/ui'
 import { useApi, useServerFeatures } from '../../lib/api'
-import { useAction, useAlbums, useEventStats, usePeople } from '../../lib/queries'
+import { ask } from '../../lib/ask'
+import { useAction, useAlbums, useDriveOnly, useEventStats, usePeople } from '../../lib/queries'
 import { useGalleryKind } from '../../lib/gallery-kind'
 import { useModalParam } from '../../lib/url'
 import { FilmsModal } from './FilmsModal'
@@ -23,8 +25,11 @@ export function EventModals({ event }: { event: PhotoEvent }) {
   const { ai } = useServerFeatures()
   // A link to the wrong one (the phone's Upload tab, Studio AutoPilot's import link) opens the one this gallery has.
   const kind = useGalleryKind(event)
-  const upload = (is('upload') && (kind.upload || !kind.drive)) || (is('import') && !kind.drive && kind.upload)
-  const importing = (is('import') && (kind.drive || !kind.upload)) || (is('upload') && !kind.upload && kind.drive)
+  const driveOnly = useDriveOnly()
+  const noUpload = driveOnly && (is('upload') || (is('import') && !kind.drive))
+  useEffect(() => { if (noUpload) { m.close(); ask('upload') } }, [noUpload]) // eslint-disable-line react-hooks/exhaustive-deps
+  const upload = !noUpload && (is('upload') && (kind.upload || !kind.drive) || (is('import') && !kind.drive && kind.upload))
+  const importing = (is('import') && !noUpload && (kind.drive || !kind.upload)) || (is('upload') && !noUpload && !kind.upload && kind.drive)
 
   return (
     <>

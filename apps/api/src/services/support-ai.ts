@@ -125,7 +125,7 @@ async function factsFor(env: Env, ticket: typeof schema.tickets.$inferSelect): P
   const [st] = await db.select().from(schema.studios).where(eq(schema.studios.id, ticket.studioId)).limit(1)
   const lines = [
     `Studio: ${st?.name ?? 'unknown'}; plan ${st?.planId ?? '?'} valid till ${st?.validTill?.slice(0, 10) ?? '?'}; wallet ₹${((st?.walletPaise ?? 0) / 100).toFixed(0)}; photos used ${st?.photosUsed ?? 0} of ${st?.photosLimit ?? 0}.`,
-    ...(await driveOnly(env, db, ticket.studioId) ? ['Storage: this studio uses Studio AutoPilot without a Frameline plan, so its full-size photos stay in its own Google Drive (Drive must be connected to add photos), there is no Standard or Original choice, and guest uploads are off. A Frameline plan with storage is bought from the team on WhatsApp. The photos-used figure above does not apply to it.'] : []),
+    ...(await driveOnly(env, db, ticket.studioId) ? ['Storage: this studio uses Studio AutoPilot without a Frameline plan, so photos come in through Google Drive import only (From Drive in the gallery; Drive must be connected) and its full-size photos stay in its own Drive. Uploading from a computer is off in every gallery, there is no Standard or Original choice, and guest uploads are off. A Frameline plan with uploads and storage is bought from the team on WhatsApp. The photos-used figure above does not apply to it.'] : []),
     `Where they see it: ${ticket.platform}.`,
   ]
   if (ticket.eventId) {

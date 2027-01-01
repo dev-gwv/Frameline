@@ -3,6 +3,7 @@ import { Download, Eye, EyeOff, FolderInput, ImageIcon, Mail, Plus, Trash2 } fro
 import { fmt, type Album, type FramelineApi, type ID, type Photo, type PhotoEvent } from '@frameline/shared'
 import { Button, Field, Input, Menu, Modal, SelectionBar, Tip, useToast } from '@frameline/ui'
 import { errorMessage, useApi } from '../../lib/api'
+import { confirmFirst } from '../../lib/confirm'
 import { useStudio, useWatermark } from '../../lib/queries'
 import { downloadPhoto } from '../viewer/download'
 import { downloadBlob, liveUrl, photosLabel } from './lib'
@@ -86,12 +87,13 @@ export function PhotoSelectionBar({ event, ids, total, known, albums, currentAlb
     } catch (e) { toast.error('Couldn’t change who sees these photos', errorMessage(e)) }
   }
 
-  const trash = () => {
+  const trash = async () => {
     if (event.coverPhotoId && ids.includes(event.coverPhotoId)) {
       toast.error('One of these is the event cover', 'Set another photo as the cover first (open it, then ⋯ → Set as event cover), then trash these.')
       return
     }
     const list = [...ids]
+    if (list.length > 1 && !(await confirmFirst({ title: `Move ${photosLabel(list.length)} to trash?`, body: 'Guests stop seeing them. You can restore them for 30 days; after that they are deleted for good.', confirmLabel: 'Move to trash', danger: true }))) return
     const undo = trashWithUndo('photos', list, () => api.deletePhotos(list), () => api.restorePhotos(list),
       (e, what) => toast.error(what === 'trash' ? 'Couldn’t trash the photos' : 'Couldn’t bring the photos back', errorMessage(e)))
     onClear()

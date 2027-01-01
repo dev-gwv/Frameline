@@ -4,6 +4,7 @@ import { CalendarPlus, ChevronRight, Plus, Search } from 'lucide-react'
 import { fmt, type PhotoEvent } from '@frameline/shared'
 import { Button, CoverMosaic, EmptyState, EventStatusChip, Input, Modal, Skeleton } from '@frameline/ui'
 import { useServerFeatures } from '../../lib/api'
+import { ask } from '../../lib/ask'
 import { useKindOf } from '../../lib/gallery-kind'
 import { useDriveOnly } from '../../lib/queries'
 import { useParamState } from '../../lib/url'
@@ -21,8 +22,10 @@ export function UploadPicker({ events, loading }: { events: PhotoEvent[]; loadin
   const driveOnly = useDriveOnly()
   const kindOf = useKindOf()
   const asked = params.get('upload')
-  const drive = driveImport && (asked === 'drive' || (asked === '1' && driveOnly))
-  const open = asked === '1' || drive
+  const drive = driveImport && asked === 'drive'
+  const open = (asked === '1' && !driveOnly) || drive
+  // "Upload photos" from an old link or search: a Drive-only studio is told what it can do instead.
+  useEffect(() => { if (asked === '1' && driveOnly) { set({ upload: undefined }); ask('upload') } }, [asked, driveOnly]) // eslint-disable-line react-hooks/exhaustive-deps
   const [q, setQ] = useState('')
   useEffect(() => { if (open) setQ('') }, [open])
 

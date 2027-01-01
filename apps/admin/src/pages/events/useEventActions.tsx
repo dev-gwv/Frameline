@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import type { PhotoEvent } from '@frameline/shared'
 import { useToast } from '@frameline/ui'
 import { errorMessage, useApi } from '../../lib/api'
+import { confirmFirst } from '../../lib/confirm'
+import { archiveQuestion, trashQuestion } from './questions'
 import { EditEventModal } from './EditEventModal'
 import { galleryLink } from './lib'
 
@@ -17,7 +19,7 @@ export interface EventActions {
 }
 
 /**
- * Everything the event card ⋯ menu does. Archive and trash act at once and offer Undo (rule 8).
+ * Everything the event card ⋯ menu does. Archive and trash ask first (guests lose the gallery), then offer Undo.
  * Render `dialogs` once on the page (the Edit event details modal).
  */
 export function useEventActions(events: PhotoEvent[]) {
@@ -37,7 +39,8 @@ export function useEventActions(events: PhotoEvent[]) {
     },
     edit: setEditing,
     renew: (e) => navigate(`/plan?renew=${e.id}`),
-    archive: (e) => {
+    archive: async (e) => {
+      if (!(await confirmFirst(archiveQuestion(e.name)))) return
       setStatus(e, 'archived').then(
         () => toast.undo(`${e.name} archived`, () => void setStatus(e, e.status).catch(fail('Couldn’t undo')), 'Guests can’t open it until you restore it.'),
         fail('Couldn’t archive the event'),
@@ -50,7 +53,8 @@ export function useEventActions(events: PhotoEvent[]) {
         fail('Couldn’t restore the event'),
       )
     },
-    trash: (e) => {
+    trash: async (e) => {
+      if (!(await confirmFirst(trashQuestion(e)))) return
       api.deleteEvent(e.id).then(
         () => toast.undo(`${e.name} moved to trash`, () => void api.restoreEvent(e.id).catch(fail('Couldn’t undo')), 'It stays in Recently deleted for 30 days.'),
         fail('Couldn’t move the event to trash'),

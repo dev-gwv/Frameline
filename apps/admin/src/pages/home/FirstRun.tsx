@@ -6,7 +6,7 @@ import { Button, Card, ChecklistSteps, CoverMosaic, EventStatusChip, useToast } 
 import { useApi, useServerFeatures } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { GoogleDriveIcon } from '../../lib/drive'
-import { useAction, useDrive } from '../../lib/queries'
+import { useAction, useDrive, useDriveOnly } from '../../lib/queries'
 import { useKindOf } from '../../lib/gallery-kind'
 import { useParamState } from '../../lib/url'
 import { daysLeft, recentFirst } from '../events/lib'
@@ -67,6 +67,8 @@ export function GettingStarted({ studio, events, watermark, event }: { studio?: 
   const navigate = useNavigate()
   const [, set] = useParamState()
   const hasPhotos = events.some((e) => e.photoCount > 0)
+  const driveOnly = useDriveOnly()
+  const kindOf = useKindOf()
   const wmDone = !!watermark && (watermark.mode === 'logo' || !!watermark.text.trim()) && watermark.applyTo.previews
   const act = (label: string, onClick: () => void) => <Button size="sm" className="max-sm:h-10" onClick={onClick}>{label}</Button>
   // Google Drive: only the owner connects it, and only when the server has it set up.
@@ -78,9 +80,9 @@ export function GettingStarted({ studio, events, watermark, event }: { studio?: 
     <Card>
       <ChecklistSteps title="Getting started" steps={[
         { id: 'studio', title: 'Set up your studio', done: !!studio?.name.trim() && !!studio.handle, action: act('Set up', () => navigate('/setup')) },
-        ...(server.drive && owner ? [{ id: 'drive', title: 'Connect Google Drive (optional)', done: !!drive?.connected && drive.status !== 'revoked', action: act('Connect', () => navigate('/settings/drive')) }] : []),
+        ...(server.drive && owner ? [{ id: 'drive', title: driveOnly ? 'Connect Google Drive' : 'Connect Google Drive (optional)', done: !!drive?.connected && drive.status !== 'revoked', action: act('Connect', () => navigate('/settings/drive')) }] : []),
         { id: 'event', title: 'Create your first event', done: events.length > 0, action: act('New event', () => set({ new: '1' })) },
-        { id: 'photos', title: 'Add photos', done: hasPhotos, action: act('Add', () => (event ? navigate(`/events/${event.id}?modal=upload`) : set({ upload: '1' }))) },
+        { id: 'photos', title: 'Add photos', done: hasPhotos, action: act('Add', () => { const d = driveOnly || (!!event && !kindOf(event).upload); if (event) navigate(`/events/${event.id}?modal=${d ? 'import' : 'upload'}`); else set({ upload: d ? 'drive' : '1' }) }) },
         { id: 'share', title: 'Share with guests', done: false, action: event && hasPhotos ? act('Share', () => navigate(`/events/${event.id}?modal=share`)) : undefined },
         { id: 'wm', title: 'Set your watermark (optional)', done: wmDone, action: act('Set', () => navigate('/watermark')) },
       ]} />

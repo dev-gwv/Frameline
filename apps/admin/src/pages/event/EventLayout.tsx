@@ -1,13 +1,16 @@
 import type { ReactNode } from 'react'
 import { Link, NavLink, Outlet, useMatch, useNavigate, useOutletContext, useParams } from 'react-router-dom'
-import { Archive, Eye, Film, MoreHorizontal, ScanFace, Share2, Upload } from 'lucide-react'
+import { Archive, Eye, Film, Lock, MoreHorizontal, ScanFace, Share2, Upload } from 'lucide-react'
 import { fmt, type EventStats, type PhotoEvent } from '@frameline/shared'
 import { Button, CountBadge, EventStatusChip, Menu, Skeleton, cn, useToast } from '@frameline/ui'
 import { errorMessage, useApi, useServerFeatures } from '../../lib/api'
+import { ask } from '../../lib/ask'
+import { confirmFirst } from '../../lib/confirm'
 import { useDrive, useDriveOnly, useEvent, useEventStats, useGuestsAttention } from '../../lib/queries'
 import { BackLink, galleryUrl, useModalParam } from '../../lib/url'
 import { useGalleryKind } from '../../lib/gallery-kind'
 import { GoogleDriveIcon } from '../../lib/drive'
+import { archiveQuestion } from '../events/questions'
 import { EventModals } from '../workspace/EventModals'
 import { QueryError } from '../system'
 
@@ -73,6 +76,7 @@ function EventHeader({ event }: { event: PhotoEvent }) {
   const driveLost = event.originalsIn === 'drive' && drive?.status === 'revoked'
 
   const archive = async () => {
+    if (!(await confirmFirst(archiveQuestion(event.name)))) return
     const before = event.status
     try {
       await api.updateEvent(event.id, { status: 'archived' })
@@ -106,6 +110,7 @@ function EventHeader({ event }: { event: PhotoEvent }) {
                 { label: 'Preview as a guest', description: 'Opens the gallery in a new tab', icon: <Eye size={16} />, onSelect: () => window.open(galleryUrl(event.shortId), '_blank', 'noopener') },
                 { label: 'Films', description: 'Add YouTube videos to the gallery', icon: <Film size={16} />, onSelect: () => m.open('films') },
                 ...(ai ? [{ label: 'Face finding', description: !event.settings.faceSearch ? 'Off for this event' : finding ? finding[0].toUpperCase() + finding.slice(1) : `${fmt.count(stats?.faces.total ?? event.photoCount)} photos done`, icon: <ScanFace size={16} />, onSelect: () => m.open('faces') }] : []),
+                ...(driveOnly ? [{ label: 'Upload from a computer', description: 'Needs a Frameline plan', icon: <Lock size={16} />, onSelect: () => ask('upload') }] : []),
                 'separator',
                 event.status === 'archived'
                   ? { label: 'Restore event', description: 'Guests can open it again', icon: <Archive size={16} />, onSelect: () => void restore() }
@@ -114,6 +119,7 @@ function EventHeader({ event }: { event: PhotoEvent }) {
               trigger={<Button variant="ghost" size="icon" aria-label="More event actions" className="max-sm:h-11 max-sm:w-11"><MoreHorizontal size={18} /></Button>}
             />
             {kind.upload && <Button icon={<Upload size={15} />} onClick={() => m.open('upload')} className="max-sm:h-11 max-sm:flex-1">Upload</Button>}
+            {driveOnly && !kind.drive && <Button icon={<GoogleDriveIcon size={16} />} onClick={() => ask('upload')} className="max-sm:h-11 max-sm:flex-1">Add photos</Button>}
             {/* Phones: the Drive mark alone, so Upload and Share keep their room. */}
             {kind.drive && !kind.upload && <Button icon={<GoogleDriveIcon size={16} />} onClick={() => m.open('import')} title="Import from Google Drive" className="max-sm:h-11 max-sm:flex-1">From Drive</Button>}
             {kind.drive && kind.upload && <Button icon={<GoogleDriveIcon size={16} />} onClick={() => m.open('import')} title="Import from Google Drive" className="max-sm:h-11 max-sm:w-11 max-sm:shrink-0 max-sm:px-0"><span className="max-sm:sr-only">From Drive</span></Button>}

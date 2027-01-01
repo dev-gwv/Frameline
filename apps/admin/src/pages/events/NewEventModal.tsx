@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ChevronDown, Info, Mail, Phone } from 'lucide-react'
+import { ChevronDown, Info, Lock, Mail, Phone } from 'lucide-react'
 import { EVENT_TYPES, fmt, type EventType, type PhotosFrom } from '@frameline/shared'
 import { Button, Field, Input, Modal, RadioCardGroup, Select, cn } from '@frameline/ui'
 import { useApi, useServerFeatures } from '../../lib/api'
+import { ask } from '../../lib/ask'
 import { GoogleDriveIcon } from '../../lib/drive'
 import { useAction, useDrive, useUsage } from '../../lib/queries'
 import { useParamState } from '../../lib/url'
@@ -87,6 +88,12 @@ export function NewEventModal() {
           <RadioCardGroup<PhotosFrom> label="Where photos come from" columns={2} value={from} onChange={setFrom} options={[
             { value: 'computer', title: 'Storage gallery', description: 'Upload from your computer. We keep the full-size photos.' },
             { value: 'drive', title: 'Drive gallery', description: 'Import from Google Drive. Full-size photos stay in your Drive.' },
+          ]} />
+        )}
+        {driveOnly && (
+          <RadioCardGroup<PhotosFrom> label="Where photos come from" columns={2} value="drive" onChange={(v) => { if (v === 'computer') ask('storage') }} options={[
+            { value: 'drive', title: 'Drive gallery', description: 'Import from Google Drive. Full-size photos stay in your Drive.' },
+            { value: 'computer', title: <span className="inline-flex items-center gap-1.5">Storage gallery <Lock size={12} className="text-ink-3" aria-hidden /></span>, description: 'Upload from your computer. Needs a Frameline plan.' },
           ]} />
         )}
         <EventBasics value={f} onChange={patch} autoFocus errors={{ name: show('name'), date: show('date'), city: show('city') }} />

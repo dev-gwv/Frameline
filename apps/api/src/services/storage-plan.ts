@@ -7,8 +7,8 @@ import { STUDIO_AUTOPILOT } from './partner'
 
 /**
  * Who may keep full-size files with Frameline (owner, 31 Dec). Studio AutoPilot studios get galleries made from their
- * own Google Drive: the full-size photo stays there and Frameline keeps the 2048 px copy. Storage here, and guest
- * uploads (which can only be stored here), come with a Frameline plan of their own, bought from the team.
+ * own Google Drive: the full-size photo stays there and Frameline keeps the 2048 px copy. Uploads from a
+ * computer, storage here and guest uploads come with a Frameline plan of their own, bought from the team.
  * A studio that joined Frameline directly keeps its trial or plan as before.
  */
 export async function withoutStoragePlan(db: DB, studioId: string, now = Date.now()): Promise<boolean> {

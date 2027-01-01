@@ -4,9 +4,10 @@ import { ArrowUpDown, Check, Images, Upload, Camera, X } from 'lucide-react'
 import { FEATURES, fmt, type ID, type Photo } from '@frameline/shared'
 import { Button, EmptyState, Menu, Skeleton, useToast } from '@frameline/ui'
 import { errorMessage, useServerFeatures } from '../../lib/api'
+import { ask } from '../../lib/ask'
 import { useGalleryKind } from '../../lib/gallery-kind'
 import { GoogleDriveIcon } from '../../lib/drive'
-import { useAlbums, usePeople } from '../../lib/queries'
+import { useAlbums, useDriveOnly, usePeople } from '../../lib/queries'
 import { useModalParam, useParamState } from '../../lib/url'
 import { useEventContext } from '../event/EventLayout'
 import { QueryError } from '../system'
@@ -44,6 +45,7 @@ export default function Workspace() {
   // "With people" needs face finding: not offered (and an old link falls back to newest) while AI is off.
   const { ai } = useServerFeatures()
   const kind = useGalleryKind(event)
+  const driveOnly = useDriveOnly()
   const sorts = ai ? GRID_SORTS : GRID_SORTS.filter((s) => s.value !== 'people')
   const asked = parseSort(params.get('sort'))
   const sort: GridSort = !ai && asked === 'people' ? 'newest' : asked
@@ -112,12 +114,12 @@ export default function Workspace() {
   const fileInput = useRef<HTMLInputElement>(null)
   const takeFiles = useCallback((list: FileList | File[] | null) => {
     const all = Array.from(list ?? [])
-    if (all.length && !kind.upload) { toast.error('This is a Drive gallery', 'Its photos come from Google Drive only. Put these in your Drive, then import them.'); return }
+    if (all.length && !kind.upload) { ask(driveOnly ? 'upload' : 'drive-gallery'); return }
     const imgs = all.filter(isImage)
     if (!imgs.length) { if (all.length) toast.error('Those aren’t photos', 'Choose JPG, PNG, HEIC or WebP files.'); return }
     setPendingFiles(event.id, imgs)
     m.open('upload', uploadTarget ? { album: uploadTarget.id } : {})
-  }, [m, toast, uploadTarget?.id, event.id, kind.upload])
+  }, [m, toast, uploadTarget?.id, event.id, kind.upload, driveOnly])
   const [dragging, setDragging] = useState(false)
   useEffect(() => {
     let depth = 0
@@ -157,7 +159,7 @@ export default function Workspace() {
         <UploadStrip eventId={event.id} />
         {kind.drive && <DriveImportStrip eventId={event.id} onOpen={() => m.open('import', { tab: 'running' })} />}
         {albumsQ.isError ? <QueryError error={albumsQ.error} retry={() => albumsQ.refetch()} />
-          : eventEmpty ? <EmptyEvent onChoose={kind.upload ? choose : undefined} onImport={kind.drive ? () => m.open('import') : undefined} />
+          : eventEmpty ? <EmptyEvent onChoose={kind.upload ? choose : undefined} onImport={kind.drive ? () => m.open('import') : undefined} onLocked={driveOnly ? () => ask('upload') : undefined} />
           : (
             <>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -224,8 +226,8 @@ export default function Workspace() {
         <div className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-paper/85 p-6 backdrop-blur-[2px]">
           <div className="flex flex-col items-center gap-2 rounded-modal border-2 border-dashed border-accent bg-surface px-12 py-10 text-center shadow-float">
             <span className="grid size-12 place-items-center rounded-full bg-accent-soft text-accent-text"><Upload size={22} /></span>
-            <b className="font-display text-[22px] font-semibold">Drop to add to {uploadTarget?.name ?? event.name}</b>
-            <span className="text-[13.5px] text-ink-2">You’ll check the options before anything uploads.</span>
+            <b className="font-display text-[22px] font-semibold">{kind.upload ? `Drop to add to ${uploadTarget?.name ?? event.name}` : 'Photos here come from Google Drive'}</b>
+            <span className="text-[13.5px] text-ink-2">{kind.upload ? 'You’ll check the options before anything uploads.' : 'Put these in your Drive, then import them.'}</span>
           </div>
         </div>
       )}
@@ -234,7 +236,7 @@ export default function Workspace() {
 }
 
 /** ev-empty: one big drop zone with one button. Drive import and camera sync are offered here. */
-function EmptyEvent({ onChoose, onImport }: { onChoose?: () => void; onImport?: () => void }) {
+function EmptyEvent({ onChoose, onImport, onLocked }: { onChoose?: () => void; onImport?: () => void; /** A Drive-only studio: what uploading from a computer needs. */ onLocked?: () => void }) {
   if (!onChoose) {
     return (
       <div className="grid min-h-[360px] place-items-center rounded-[14px] border border-line bg-surface px-5 py-10 text-center sm:min-h-[520px]">
@@ -243,6 +245,7 @@ function EmptyEvent({ onChoose, onImport }: { onChoose?: () => void; onImport?: 
           <h2 className="text-[22px] font-extrabold leading-tight">Bring in photos from Google Drive</h2>
           <p className="text-[14px] text-ink-2">Each folder becomes an album. Full-size photos stay in your Drive, and you can leave this page while they come in.</p>
           {onImport && <Button variant="primary" size="lg" icon={<GoogleDriveIcon size={16} />} onClick={onImport} className="mt-1 max-sm:w-full">Import from Google Drive</Button>}
+          {onLocked && <button type="button" onClick={onLocked} className="mt-1 min-h-[32px] text-[13px] font-bold text-accent-text hover:underline">Photos only on your computer?</button>}
         </div>
       </div>
     )

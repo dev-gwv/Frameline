@@ -5,11 +5,14 @@ import { fmt } from '@frameline/shared'
 import { Avatar, BottomSheet, LogoMark, Menu, Tip, cn, type MenuItem } from '@frameline/ui'
 import { useServerFeatures } from '../lib/api'
 import { useAuth, type SessionUser } from '../lib/auth'
+import { confirmFirst } from '../lib/confirm'
 import { embedded, tellParent } from '../lib/embed'
 import { useDriveOnly, useEvents, useStudio, useUsage } from '../lib/queries'
 import { CommandPalette } from './CommandPalette'
 import { ACCOUNT_NAV, MORE_NAV, PHONE_MORE_NAV, PHONE_TABS, PRIMARY_NAV, isActive, forRole, isMorePage, uploadTarget, forGalleries, withDrive, withSelling } from './nav'
-import { UploadDock } from './UploadDock'
+import { ConfirmHost } from './ConfirmHost'
+import { DriveOnlyWelcome, LimitDialog } from './LimitDialog'
+import { UploadDock, useUploads } from './UploadDock'
 
 const ROLE = { owner: 'Owner', editor: 'Editor', uploader: 'Uploader' } as const
 
@@ -46,6 +49,9 @@ export function AppShell() {
       <MoreSheet open={moreSheet} onOpenChange={setMoreSheet} />
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
       <UploadDock />
+      <LimitDialog />
+      <ConfirmHost />
+      <DriveOnlyWelcome />
     </div>
   )
 }
@@ -126,7 +132,12 @@ function PhotosPill() {
 function useSignOut() {
   const { signOut } = useAuth()
   const navigate = useNavigate()
-  return async () => { await signOut(); navigate('/login', { replace: true }) }
+  const { jobs } = useUploads()
+  return async () => {
+    if (jobs.some((j) => j.state !== 'done') && !(await confirmFirst({ title: 'Stop the upload and sign out?', body: 'Photos are still uploading. The ones already in stay; the rest won’t be sent.', confirmLabel: 'Sign out', danger: true }))) return
+    await signOut()
+    navigate('/login', { replace: true })
+  }
 }
 
 /** A second shooter often has a studio of their own as well as the one that invited them. */
@@ -187,7 +198,7 @@ function PhoneTabs({ onMore, moreOpen }: { onMore: () => void; moreOpen: boolean
         return t.to
           ? <NavLink key={t.label} to={t.to} end={t.to === '/'} className={cls} aria-current={on ? 'page' : undefined}>{inner}</NavLink>
           : t.action === 'upload'
-            ? <button key={t.label} type="button" className={cls} onClick={() => navigate(uploadTarget(pathname, search))} aria-haspopup="dialog">{inner}</button>
+            ? <button key={t.label} type="button" className={cls} onClick={() => navigate(uploadTarget(pathname, search, driveOnly))} aria-haspopup="dialog">{inner}</button>
             : <button key={t.label} type="button" className={cls} onClick={onMore} aria-haspopup="dialog" aria-expanded={moreOpen}>{inner}</button>
       })}
     </nav>

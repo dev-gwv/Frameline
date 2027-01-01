@@ -75,17 +75,17 @@ export const PHONE_TABS: { to: string | null; label: string; icon: LucideIcon; m
 /** The More sheet's tools on a phone: the top links without a bottom tab first, then the More menu. */
 export const PHONE_MORE_NAV: NavItem[] = [...PRIMARY_NAV.filter((it) => it.to === '/drive' || it.to === '/sell'), ...MORE_NAV]
 
-/** Where the phone Upload tab goes: the open event's upload modal, else the upload picker on Home. */
-export function uploadTarget(pathname: string, search: string): string {
+/** Where the phone Upload tab goes: the open event's upload modal, else the upload picker on Home (Drive's, for a Drive-only studio). */
+export function uploadTarget(pathname: string, search: string, driveOnly = false): string {
   const m = /^\/events\/([^/]+)/.exec(pathname)
   if (m && m[1] !== 'new') {
     const q = new URLSearchParams(search)
-    q.set('modal', 'upload')
+    q.set('modal', driveOnly ? 'import' : 'upload')
     // The photo viewer has no modals: go back to the event's Photos tab.
     const base = /^\/events\/[^/]+\/photos\//.test(pathname) ? `/events/${m[1]}` : pathname
     return `${base}?${q}`
   }
-  return '/?upload=1'
+  return driveOnly ? '/?upload=drive' : '/?upload=1'
 }
 
 /** Every page the palette can open, de-duplicated by path. */

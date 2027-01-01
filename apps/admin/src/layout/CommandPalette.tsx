@@ -48,7 +48,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     const actions: Cmd[] = [
       { id: 'new-event', group: 'Actions', label: 'New event', icon: <Plus size={16} />, to: '/events?new=1', keywords: 'create add gallery' },
       ...(driveImport ? [{ id: 'new-drive', group: 'Actions' as const, label: 'New Drive gallery', icon: <GoogleDriveIcon size={16} />, to: '/events?new=1&kind=drive', keywords: 'create add gallery google drive' }] : []),
-      ...(driveOnly ? [] : [{ id: 'upload', group: 'Actions' as const, label: 'Upload photos', sub: 'Choose the event next', icon: <Upload size={16} />, to: '/?upload=1', keywords: 'add photos' }]),
+      { id: 'upload', group: 'Actions', label: driveOnly ? 'Upload from a computer' : 'Upload photos', sub: driveOnly ? 'Needs a Frameline plan' : 'Choose the event next', icon: <Upload size={16} />, to: '/?upload=1', keywords: 'add photos' },
       ...(driveImport ? [{ id: 'drive-import', group: 'Actions' as const, label: 'Import from Google Drive', sub: 'Choose the event next', icon: <GoogleDriveIcon size={16} />, to: '/?upload=drive', keywords: 'drive google folder add photos gdrive' }] : []),
       ...expiring.map((e): Cmd => ({ id: `renew-${e.id}`, group: 'Actions', label: `Renew ${e.name}`, sub: statusWord(e, days(e)), icon: <Zap size={16} />, to: `/plan?renew=${e.id}`, keywords: `renew extend expire ${e.shortId}` })),
       ...(role === 'owner' ? [{ id: 'invite', group: 'Actions' as const, label: 'Invite someone to your team', icon: <UserPlus size={16} />, to: '/settings/team?invite=1', keywords: 'team member add editor uploader second shooter' }] : []),

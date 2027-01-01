@@ -106,7 +106,7 @@ export async function startImport(c: Context<AppEnv>, ev: EventRow, userId: stri
   const wanted = unique.filter((i) => !have.has(i.fileId) && !notImportable({ mimeType: i.mimeType, size: i.size }))
   const [studio] = await db.select().from(schema.studios).where(eq(schema.studios.id, studioId)).limit(1)
   // A storage gallery refuses; an undecided one becomes a Drive gallery, saved once the import really starts.
-  const kind = await kindFor(c.env, db, ev, 'drive')
+  const kind = await kindFor(db, ev, 'drive')
   const isDrive = (kind ?? ev).photosFrom === 'drive'
   // A Drive gallery keeps only the light copy here, so each photo counts once.
   const cost = wanted.length * (input.quality === 'original' && !isDrive ? 2 : 1)

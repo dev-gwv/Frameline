@@ -29,7 +29,7 @@ const storageGallery = () => new AppError(409, 'storage_gallery', 'This is a sto
  * Checks that photos from `from` may go into this event, and returns what to save on it when they decide its kind
  * (null: nothing to save). Call `saveKind` once the photos are really on their way.
  */
-export async function kindFor(env: Env, db: DB, ev: EventRow, from: PhotosFrom): Promise<Partial<EventRow> | null> {
+export async function kindFor(db: DB, ev: EventRow, from: PhotosFrom): Promise<Partial<EventRow> | null> {
   if (ev.photosFrom) {
     if (ev.photosFrom === from) return null
     throw from === 'computer' ? driveGallery() : storageGallery()
@@ -37,7 +37,6 @@ export async function kindFor(env: Env, db: DB, ev: EventRow, from: PhotosFrom):
   // Uploads into the studio's own Drive belong to galleries from before the split: left as they are.
   if (from === 'computer' && ev.originalsIn === 'drive') return null
   if (await hasPhotos(db, ev.id)) return null
-  if (from === 'computer' && await driveOnly(env, db, ev.studioId)) throw driveGallery()
   return kindPatch(from)
 }
 

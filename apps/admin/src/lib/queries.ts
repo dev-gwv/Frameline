@@ -2,6 +2,7 @@ import { useMutation, useQuery, type UseMutationOptions } from '@tanstack/react-
 import { ApiError, type ID, type ListPhotosQuery, type NeedsYouItem, type PhotoIdsQuery } from '@frameline/shared'
 import { useToast } from '@frameline/ui'
 import { errorMessage, useApi } from './api'
+import { askForError } from './ask'
 
 /*
  * Query hooks for every screen. Keys start with a root listed in TOPIC_KEYS (lib/api.tsx)
@@ -72,7 +73,7 @@ export function useAction<TVars, TData = unknown>(
       onSuccess?.(data, vars, ctx, m)
     },
     onError: (err, vars, ctx, m) => {
-      if (errorToast) toast.error(error ?? 'That didn’t work', errorMessage(err))
+      if (errorToast && !askForError(err)) toast.error(error ?? 'That didn’t work', errorMessage(err))
       onError?.(err, vars, ctx, m)
     },
     ...rest,

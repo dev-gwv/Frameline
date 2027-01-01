@@ -414,7 +414,7 @@ describe("Studio AutoPilot's plan covers Drive imports", () => {
       const sub = uid()
       const cover = { plan: 'Pro', until, photos: 25000 }
       const tok = () => mint({ cid, sub, purpose: 'api' })
-      const studioId = await connected(cid, sub, cover)
+      await connected(cid, sub, cover)
       const owner = sessionFrom((await sso(await mint({ cid, sub }))).headers.get('location')).accessToken
       const [g] = (await api('/events', await tok())).json.items
       const albums = (await call(`/v1/events/${g.eventId}/albums`, { token: owner })).json
@@ -429,20 +429,17 @@ describe("Studio AutoPilot's plan covers Drive imports", () => {
       expectProblem(await call(`/v1/events/${g.eventId}/originals`, { method: 'PUT', token: owner, body: { in: 'frameline' } }), 409, 'gallery_kind_fixed')
       expectProblem(await call(`/v1/events/${g.eventId}/photos-from`, { method: 'PUT', token: owner, body: { from: 'computer' } }), 402, 'storage_plan')
       expectProblem(await call('/v1/events', { token: owner, body: { name: 'Here', date: '2026-12-02', city: '', type: 'wedding', preset: 'private-family', photosFrom: 'computer' } }), 402, 'storage_plan')
-      expectProblem(await upload(guestAlbum.id), 409, 'drive_gallery')
-      expectProblem(await upload(made.json.id), 409, 'drive_gallery')
-      // One from before the split still uploads into the studio's own Drive.
+      expectProblem(await upload(guestAlbum.id), 402, 'storage_plan')
+      expectProblem(await upload(made.json.id), 402, 'storage_plan')
+      // One from before the split takes nothing from a computer either.
       await env.DB.prepare("UPDATE events SET photos_from = NULL, originals_in = 'drive' WHERE id = ?").bind(g.eventId).run()
       expectProblem(await upload(guestAlbum.id), 402, 'storage_plan')
       // Guests are not offered an upload either, whatever the event's own setting says.
       expect((await call(`/v1/public/events/${g.shortId}`)).json.settings.guestUploads).toBe(false)
-      // Without Drive there is nowhere to put a file.
-      await env.DB.prepare("UPDATE drive_connections SET status = 'revoked' WHERE studio_id = ?").bind(studioId).run()
-      expect((await upload(made.json.id)).status).toBe(409)
-      await env.DB.prepare("UPDATE drive_connections SET status = 'ok' WHERE studio_id = ?").bind(studioId).run()
+      expectProblem(await upload(made.json.id), 402, 'storage_plan')
       // Starter covers nothing: no new photos through Drive either.
       await post('/cover', await mint({ cid, sub, purpose: 'api', cover: null }))
-      expectProblem(await upload(made.json.id), 402, 'cover_none')
+      expectProblem(await api('/events/cover-1/drive-imports', await tok(), { name: 'Wedding', quality: 'web', items: items(1) }), 402, 'cover_none')
 
       const given = await api('/plan', await tok(), { plan: 'studio' })
       expect(given.json.ownPlan).toMatchObject({ plan: 'studio' })

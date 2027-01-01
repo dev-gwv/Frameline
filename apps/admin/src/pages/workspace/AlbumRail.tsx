@@ -9,6 +9,7 @@ import { Chip, Input, Menu, Toggle, cn, useToast } from '@frameline/ui'
 import { errorMessage, useApi } from '../../lib/api'
 import { useNeedsYou } from '../../lib/queries'
 import { useGalleryKind } from '../../lib/gallery-kind'
+import { confirmFirst } from '../../lib/confirm'
 import { trashWithUndo, usePendingDeletes } from './pending'
 import { photosLabel } from './lib'
 
@@ -45,7 +46,8 @@ function useRail(event: PhotoEvent, albums: Album[], selected: ID | undefined, o
       toast.undo(`Renamed to ${name}`, () => { api.renameAlbum(a.id, before).catch((e) => toast.error('Couldn’t undo the rename', errorMessage(e))) })
     } catch (e) { toast.error('Couldn’t rename the album', errorMessage(e)) }
   }
-  const remove = (a: Album) => {
+  const remove = async (a: Album) => {
+    if (a.photoCount && !(await confirmFirst({ title: `Delete ${a.name}?`, body: `Its ${photosLabel(a.photoCount)} go with it, and guests stop seeing them. You can undo straight after.`, confirmLabel: 'Delete album', danger: true }))) return
     if (selected === a.id) onSelect(undefined)
     const undo = trashWithUndo('albums', [a.id], () => api.deleteAlbum(a.id), () => api.restoreAlbum(a.id),
       (e, what) => toast.error(what === 'trash' ? `Couldn’t delete ${a.name}` : `Couldn’t bring back ${a.name}`, errorMessage(e)))
@@ -88,7 +90,7 @@ export function AlbumRail({ event, albums, selected, onSelect }: Props) {
           <SortableContext items={order} strategy={verticalListSortingStrategy}>
             {ordered.map((a) => (
               <SortableAlbum key={a.id} album={a} active={selected === a.id} onSelect={() => onSelect(a.id)}
-                onRename={(name) => void r.rename(a, name)} onDelete={() => r.remove(a)} />
+                onRename={(name) => void r.rename(a, name)} onDelete={() => void r.remove(a)} />
             ))}
           </SortableContext>
         </DndContext>
@@ -214,7 +216,7 @@ function PhoneChips({ event, rail, ordered, selected, onSelect }: { event: Photo
             { label: 'New album', icon: <Plus size={15} />, onSelect: () => setAdding(true) },
             ...(current ? [
               { label: `Rename ${current.name}`, icon: <Pencil size={15} />, onSelect: () => setRenaming(current) },
-              { label: `Delete ${current.name}`, description: 'You can undo.', icon: <Trash2 size={15} />, danger: true, onSelect: () => rail.remove(current) },
+              { label: `Delete ${current.name}`, description: 'You can undo.', icon: <Trash2 size={15} />, danger: true, onSelect: () => void rail.remove(current) },
             ] : []),
             'separator',
             { label: event.highlights ? 'Turn Highlights off' : 'Turn Highlights on', description: 'Most-loved photos, picked automatically', icon: <Sparkles size={15} />, onSelect: () => void rail.highlights(!event.highlights) },

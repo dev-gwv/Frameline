@@ -4,10 +4,13 @@ import { Copy, Droplet, ExternalLink, FolderOpen, HardDrive, MoreHorizontal, Pal
 import { fmt, type EventHost, type HostAccess, type PhotosFrom } from '@frameline/shared'
 import { Avatar, Button, Chip, ConfirmDialog, Meter, Modal, SettingRow, Skeleton, Toggle, Menu, useToast } from '@frameline/ui'
 import { errorMessage, useApi, useServerFeatures } from '../../lib/api'
+import { ask } from '../../lib/ask'
+import { confirmFirst } from '../../lib/confirm'
 import { GoogleDriveIcon, driveFolderUrl } from '../../lib/drive'
 import { useDrive, useDriveOnly, usePrices, useStoreSettings } from '../../lib/queries'
 import { useGalleryKind } from '../../lib/gallery-kind'
 import { galleryUrl, useModalParam } from '../../lib/url'
+import { trashQuestion } from '../events/questions'
 import { PriceRows, pricesValid } from '../sell/Prices'
 import { AddHostModal } from './HostModal'
 import { SettingsCard, TextLink, ToggleRow, type CardProps } from './parts'
@@ -193,6 +196,7 @@ export function TurnOffCard({ event, set }: CardProps) {
   const [askOff, setAskOff] = useState(false)
   const off = event.settings.disabled
   const del = async () => {
+    if (!(await confirmFirst(trashQuestion(event)))) return
     try {
       await api.deleteEvent(event.id)
       navigate('/events', { replace: true })
@@ -245,6 +249,10 @@ export function StorageCard({ event }: CardProps) {
     try { await api.setOriginalsIn(event.id, v ? 'drive' : 'frameline') } catch (e) { toast.error('Couldn’t change it', errorMessage(e)) } finally { setSaving(false) }
   }
   const change = async (to: PhotosFrom) => {
+    if (to === 'computer' && driveOnly) { ask('storage'); return }
+    if (!(await confirmFirst(to === 'drive'
+      ? { title: 'Make this a Drive gallery?', body: 'Photos will come from Google Drive only, full-size files stay in your Drive, and guests can’t add their own. Once it has photos, this can’t be changed.', confirmLabel: 'Make it a Drive gallery' }
+      : { title: 'Make this a storage gallery?', body: 'Photos will be uploaded from a computer and we keep the full-size files. Nothing can be imported from Google Drive. Once it has photos, this can’t be changed.', confirmLabel: 'Make it a storage gallery' }))) return
     setSaving(true)
     try { await api.setPhotosFrom(event.id, to) } catch (e) { toast.error('Couldn’t change it', errorMessage(e)) } finally { setSaving(false) }
   }
@@ -254,7 +262,7 @@ export function StorageCard({ event }: CardProps) {
       <SettingsCard id="storage" title="Where photos come from">
         <SettingRow icon={isDrive ? <GoogleDriveIcon size={15} /> : <HardDrive size={15} />} title={isDrive ? 'Drive gallery' : 'Storage gallery'}
           description={<>{isDrive ? 'Photos are imported from Google Drive. Full-size photos stay there, so don’t delete them: guests’ full-size downloads come from it.' : 'Photos are uploaded from a computer, and we keep the full-size files.'}{event.photoCount === 0 && !driveOnly ? ' You can change this while the gallery is empty.' : ''}</>}
-          control={event.photoCount === 0 && (isDrive ? !driveOnly : driveImport)
+          control={event.photoCount === 0 && (isDrive || driveImport)
             ? <Button size="sm" className="max-sm:h-10" loading={saving} onClick={() => void change(isDrive ? 'computer' : 'drive')}>{isDrive ? 'Use storage instead' : 'Use Drive instead'}</Button> : undefined} />
         {isDrive && !ready && d && (
           <SettingRow icon={<HardDrive size={15} />} title={d.status === 'revoked' ? 'Google Drive needs reconnecting' : 'Google Drive isn’t connected'}
@@ -272,7 +280,7 @@ export function StorageCard({ event }: CardProps) {
     <SettingsCard id="storage" title="Google Drive">
       {ready && driveOnly ? (
         <SettingRow icon={<HardDrive size={15} />} title="Full-size photos stay in your Google Drive"
-          description={<>Uploads go to Frameline → {event.name} in {d.email}’s Drive; imported photos stay where they are. Guests see a sharp 2048 px copy.</>} />
+          description={<>Photos come from {d.email}’s Google Drive and stay there. Guests see a sharp 2048 px copy.</>} />
       ) : ready ? (
         <SettingRow
           icon={<HardDrive size={15} />} title="Keep originals in Google Drive"

@@ -10,7 +10,6 @@ import { useUsage, useWalletBalance, useWatermark } from '../../lib/queries'
 import { useUploads } from '../../layout/UploadDock'
 import { useTalkToUs } from '../plan/talkToUs'
 import { liveUrl, objectUrl, photosLabel } from './lib'
-import { DriveFirst, useDriveFirst } from './DriveFirst'
 import { isImage, setPendingFiles, usePendingFiles } from './pending'
 
 const MAX_BYTES = 200 * 1024 * 1024
@@ -31,8 +30,6 @@ export function UploadModal({ open, onOpenChange, event, albums, albumId, onDriv
   const { start } = useUploads()
   const files = usePendingFiles(event.id)
   const usage = useUsage().data
-  const driveOnly = usage?.storage === 'drive'
-  const driveFirst = useDriveFirst(open)
   const wm = useWatermark().data
   const { ai, payments } = useServerFeatures()
   const regular = useMemo(() => albums.filter((a) => a.kind === 'album').sort((a, b) => a.order - b.order), [albums])
@@ -76,8 +73,7 @@ export function UploadModal({ open, onOpenChange, event, albums, albumId, onDriv
   const skipped = uploadDups ? 0 : dups.length
   const willUpload = Math.max(0, files.length - skipped - tooLarge.length)
   const weight = quality === 'original' ? 2 : 1
-  // A Drive-only studio's photos count against its Studio AutoPilot plan, which the server checks.
-  const planLeft = usage && !driveOnly ? Math.max(0, usage.photosLimit - usage.photosUsed) : Infinity
+  const planLeft = usage ? Math.max(0, usage.photosLimit - usage.photosUsed) : Infinity
   const eventLeft = Math.max(0, event.photoLimit - event.photoCount)
   const after = event.photoCount + willUpload * weight
   const fits = after <= event.photoLimit && willUpload * weight <= planLeft
@@ -112,14 +108,6 @@ export function UploadModal({ open, onOpenChange, event, albums, albumId, onDriv
     try { await send() } catch (e) { toast.error('Couldn’t start the upload', errorMessage(e)) } finally { setBusy(false) }
   }
 
-  if (driveFirst) {
-    return (
-      <Modal open={open} onOpenChange={(v) => { if (!v) close() }} width={520} title={title}>
-        <DriveFirst why={driveFirst} returnTo={`/events/${event.id}?modal=upload`} />
-      </Modal>
-    )
-  }
-
   if (view === 'full' && files.length) {
     return <NotEnoughSpace open={open} onOpenChange={(v) => { if (!v) close() }} event={event} need={willUpload * weight} weight={weight} count={willUpload}
       eventLeft={eventLeft} planLeft={planLeft} payments={payments} onBack={() => setView('options')} onUpload={send} />
@@ -131,7 +119,7 @@ export function UploadModal({ open, onOpenChange, event, albums, albumId, onDriv
       description={view === 'review' ? <button type="button" className="inline-flex items-center gap-1 font-bold text-accent-text hover:underline" onClick={() => setView('options')}><ChevronLeft size={13} />Back to upload options</button>
         : files.length ? (existing.isLoading ? 'Checking for photos already in this event…'
           : dups.length ? <>{dups.every((d) => d.existing) ? `${fmt.count(dups.length)} ${dups.length === 1 ? 'is' : 'are'} already in this event` : `${fmt.count(dups.length)} duplicate${dups.length === 1 ? '' : 's'}`} and will {uploadDups ? 'upload again' : 'be skipped'}. <button type="button" className="font-bold text-accent-text underline" onClick={() => setView('review')}>Review</button></>
-          : 'None of these are in the event yet.') : `JPG, PNG, HEIC or WebP, up to 200 MB each.${driveOnly || event.originalsIn === 'drive' ? ' Full-size files go to your Google Drive.' : ''}`}
+          : 'None of these are in the event yet.') : `JPG, PNG, HEIC or WebP, up to 200 MB each.${event.originalsIn === 'drive' ? ' Full-size files go to your Google Drive.' : ''}`}
       footer={files.length ? (view === 'review'
         ? <Button variant="primary" onClick={() => setView('options')}>Done</Button>
         : <>
@@ -175,14 +163,10 @@ export function UploadModal({ open, onOpenChange, event, albums, albumId, onDriv
             </Field>
           )}
           {needsAlbum && <p className="text-[13px] text-ink-2">They go into an album called <b className="text-ink">{DEFAULT_ALBUM}</b>. Rename it or add more albums any time.</p>}
-          {driveOnly ? (
-            <p className="flex items-start gap-2 rounded-[10px] border border-line px-3 py-2.5 text-[12.5px] text-ink-2"><GoogleDriveIcon size={16} className="mt-0.5 shrink-0" /><span>Full-size photos go to your Google Drive, in <b className="text-ink">Frameline → {event.name}</b>. Guests see a sharp 2048 px copy.</span></p>
-          ) : (
-            <RadioCardGroup<'web' | 'original'> label="Quality" columns={2} value={quality} onChange={setQuality} options={[
+          <RadioCardGroup<'web' | 'original'> label="Quality" columns={2} value={quality} onChange={setQuality} options={[
               { value: 'web', title: 'Standard', description: 'Guests see a 2048 px web copy. Your file is kept as it is. Counts as 1 photo.' },
               { value: 'original', title: 'Original files', description: 'For galleries that offer full-size downloads. Counts as 2 photos.' },
             ]} />
-          )}
           {/* Burning the watermark into a photo needs the image processor, which runs only with the AI features. */}
           {ai ? (
             <div className="flex items-center gap-3 rounded-[10px] border border-line px-3 py-2.5">

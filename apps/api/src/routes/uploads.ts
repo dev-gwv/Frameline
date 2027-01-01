@@ -18,7 +18,6 @@ import { audit } from '../services/audit'
 import { paymentsLive } from '../services/payments'
 import { moreRoom } from '../lib/features'
 import { eventForMember } from '../services/events'
-import { assertCovered } from '../services/sa-cover'
 import { driveOnly, needsStoragePlan } from '../services/storage-plan'
 import { driveGallery, kindFor, saveKind } from '../services/gallery-kind'
 import { emit } from '../services/realtime'
@@ -26,7 +25,7 @@ import { queuePartnerNotice } from '../services/partner-notify'
 import { addPhotos, showOnceWebCopy, type StoredFile } from '../services/add-photos'
 import { openOriginal } from '../services/originals'
 import { mapFew } from '../lib/in-parts'
-import { DriveFileMissing, ensureAlbumFolder, forgetAlbumFolder, getFile, requireConnection, startResumableUpload } from '../services/drive'
+import { DriveFileMissing, ensureAlbumFolder, forgetAlbumFolder, getFile, startResumableUpload } from '../services/drive'
 import { background } from '../lib/http'
 import {
   PART_SIZE, PRESIGN_TTL_SEC, abortMultipart, completeMultipart, createMultipart, objectKey, presignPart, uploadMode, type UploadMode,
@@ -224,28 +223,18 @@ uploadRoutes.openapi(createRoute({
   const guestUpload = album.kind === 'guest'
   const source = guestUpload ? 'guest' as const : input.source === 'guest' ? 'web' as const : input.source
   const cost = guestUpload ? 0 : input.files.length * (input.quality === 'original' ? 2 : 1)
+  // Studio AutoPilot without a Frameline plan (owner, 1 Jan 2027): photos come in through Google Drive only. Nothing is
+  // uploaded from a computer, in any gallery, old ones included.
+  if (await driveOnly(c.env, db, m.studioId)) throw needsStoragePlan(guestUpload ? 'Guest uploads come with a Frameline plan.' : 'Uploading from a computer comes with a Frameline plan.')
   // A lapsed plan or trial stops new uploads (galleries stay open). Only while card/UPI payments are switched on:
   // without them a studio would have no way to renew, so nothing is enforced that can't be paid for.
-  if (!guestUpload && paymentsLive(c.env) && !(await driveOnly(c.env, db, m.studioId)) && Date.parse(studio.validTill) < Date.now()) {
+  if (!guestUpload && paymentsLive(c.env) && Date.parse(studio.validTill) < Date.now()) {
     throw new AppError(402, 'plan_expired', 'Plan expired', 'Your plan has ended. Renew it on the Plan page to upload more photos. Your galleries stay open.')
   }
-  // No storage here (Studio AutoPilot without a Frameline plan): the files go to the studio's own Drive, counted
-  // against its Studio AutoPilot plan.
-  const only = await driveOnly(c.env, db, m.studioId)
   if (guestUpload && ev.photosFrom === 'drive') throw driveGallery()
   // A Drive gallery refuses; an undecided one becomes a storage gallery, saved once the upload is allowed.
-  const kind = guestUpload ? null : await kindFor(c.env, db, ev, 'computer')
-  if (only) {
-    if (guestUpload) throw needsStoragePlan('Guest uploads come with a Frameline plan.')
-    if (ev.photosFrom === 'computer') throw needsStoragePlan('Uploading from a computer comes with a Frameline plan.')
-    await requireConnection(c.env, m.studioId)
-    await assertCovered(db, m.studioId, input.files.length)
-    if (ev.originalsIn !== 'drive') {
-      await db.update(schema.events).set({ originalsIn: 'drive' }).where(eq(schema.events.id, ev.id)).run()
-      ev.originalsIn = 'drive'
-    }
-  }
-  if (!only && cost && studio.photosUsed + cost > studio.photosLimit) {
+  const kind = guestUpload ? null : await kindFor(db, ev, 'computer')
+  if (cost && studio.photosUsed + cost > studio.photosLimit) {
     throw new AppError(402, 'quota_exceeded', 'Photo quota exceeded', `This upload needs room for ${cost} photos but your plan has ${Math.max(0, studio.photosLimit - studio.photosUsed)} left. ${moreRoom(c.env)}`)
   }
   // Each event has its own photo limit, which photo packs raise.
@@ -262,7 +251,7 @@ uploadRoutes.openapi(createRoute({
     : undefined
   const open = (to: typeof drive) => createUploadSession(c, {
     studioId: m.studioId, eventId: ev.id, albumId: album.id, userId: me.id, quality: input.quality, files: input.files,
-    options: { source, uploadedBy: input.uploadedBy, watermark: input.watermark, fast: input.fast, covered: only || undefined }, drive: to,
+    options: { source, uploadedBy: input.uploadedBy, watermark: input.watermark, fast: input.fast }, drive: to,
   })
   const session = await open(drive).catch(async (e) => {
     // The folder was deleted since it was last looked at: make it again.
