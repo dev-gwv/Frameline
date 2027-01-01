@@ -4,6 +4,7 @@ import { ArrowUpDown, Check, Images, Upload, Camera, X } from 'lucide-react'
 import { FEATURES, fmt, type ID, type Photo } from '@frameline/shared'
 import { Button, EmptyState, Menu, Skeleton, useToast } from '@frameline/ui'
 import { errorMessage, useServerFeatures } from '../../lib/api'
+import { useGalleryKind } from '../../lib/gallery-kind'
 import { GoogleDriveIcon } from '../../lib/drive'
 import { useAlbums, usePeople } from '../../lib/queries'
 import { useModalParam, useParamState } from '../../lib/url'
@@ -41,7 +42,8 @@ export default function Workspace() {
   const album = albums.find((a) => a.id === albumParam && !pending.albums.has(a.id))
   const albumId = album?.id
   // "With people" needs face finding: not offered (and an old link falls back to newest) while AI is off.
-  const { ai, driveImport } = useServerFeatures()
+  const { ai } = useServerFeatures()
+  const kind = useGalleryKind(event)
   const sorts = ai ? GRID_SORTS : GRID_SORTS.filter((s) => s.value !== 'people')
   const asked = parseSort(params.get('sort'))
   const sort: GridSort = !ai && asked === 'people' ? 'newest' : asked
@@ -110,11 +112,12 @@ export default function Workspace() {
   const fileInput = useRef<HTMLInputElement>(null)
   const takeFiles = useCallback((list: FileList | File[] | null) => {
     const all = Array.from(list ?? [])
+    if (all.length && !kind.upload) { toast.error('This is a Drive gallery', 'Its photos come from Google Drive only. Put these in your Drive, then import them.'); return }
     const imgs = all.filter(isImage)
     if (!imgs.length) { if (all.length) toast.error('Those aren’t photos', 'Choose JPG, PNG, HEIC or WebP files.'); return }
     setPendingFiles(event.id, imgs)
     m.open('upload', uploadTarget ? { album: uploadTarget.id } : {})
-  }, [m, toast, uploadTarget?.id, event.id])
+  }, [m, toast, uploadTarget?.id, event.id, kind.upload])
   const [dragging, setDragging] = useState(false)
   useEffect(() => {
     let depth = 0
@@ -152,9 +155,9 @@ export default function Workspace() {
 
       <section className="min-w-0 flex-1 pb-28 md:pb-20" aria-label="Photos">
         <UploadStrip eventId={event.id} />
-        {driveImport && <DriveImportStrip eventId={event.id} onOpen={() => m.open('import', { tab: 'running' })} />}
+        {kind.drive && <DriveImportStrip eventId={event.id} onOpen={() => m.open('import', { tab: 'running' })} />}
         {albumsQ.isError ? <QueryError error={albumsQ.error} retry={() => albumsQ.refetch()} />
-          : eventEmpty ? <EmptyEvent onChoose={choose} onImport={driveImport ? () => m.open('import') : undefined} />
+          : eventEmpty ? <EmptyEvent onChoose={kind.upload ? choose : undefined} onImport={kind.drive ? () => m.open('import') : undefined} />
           : (
             <>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -191,10 +194,10 @@ export default function Workspace() {
                   ) : album?.kind === 'guest' ? (
                     <EmptyState icon={<Images size={22} />} title="No guest photos yet" body="Photos guests add from the gallery appear here." />
                   ) : (
-                    <EmptyState icon={<Upload size={22} />} title={`${title} is empty`} body={`Drop photos anywhere on this page, or choose them from your computer${driveImport ? ' or Google Drive' : ''}.`}
+                    <EmptyState icon={kind.upload ? <Upload size={22} /> : <GoogleDriveIcon size={24} />} title={`${title} is empty`} body={kind.upload ? `Drop photos anywhere on this page, or choose them from your computer${kind.drive ? ' or Google Drive' : ''}.` : 'Import photos from your Google Drive.'}
                       action={<div className="flex flex-wrap justify-center gap-2">
-                        <Button icon={<Upload size={14} />} onClick={choose}>Choose photos</Button>
-                        {driveImport && <Button icon={<GoogleDriveIcon size={14} />} onClick={() => m.open('import')}>From Google Drive</Button>}
+                        {kind.upload && <Button icon={<Upload size={14} />} onClick={choose}>Choose photos</Button>}
+                        {kind.drive && <Button icon={<GoogleDriveIcon size={14} />} onClick={() => m.open('import')}>From Google Drive</Button>}
                       </div>} />
                   )
                 ) : (
@@ -231,7 +234,19 @@ export default function Workspace() {
 }
 
 /** ev-empty: one big drop zone with one button. Drive import and camera sync are offered here. */
-function EmptyEvent({ onChoose, onImport }: { onChoose: () => void; onImport?: () => void }) {
+function EmptyEvent({ onChoose, onImport }: { onChoose?: () => void; onImport?: () => void }) {
+  if (!onChoose) {
+    return (
+      <div className="grid min-h-[360px] place-items-center rounded-[14px] border border-line bg-surface px-5 py-10 text-center sm:min-h-[520px]">
+        <div className="flex max-w-[420px] flex-col items-center gap-2.5">
+          <GoogleDriveIcon size={44} />
+          <h2 className="text-[22px] font-extrabold leading-tight">Bring in photos from Google Drive</h2>
+          <p className="text-[14px] text-ink-2">Each folder becomes an album. Full-size photos stay in your Drive, and you can leave this page while they come in.</p>
+          {onImport && <Button variant="primary" size="lg" icon={<GoogleDriveIcon size={16} />} onClick={onImport} className="mt-1 max-sm:w-full">Import from Google Drive</Button>}
+        </div>
+      </div>
+    )
+  }
   return (
     <div className={'grid min-h-[360px] place-items-center rounded-[14px] border-2 border-dashed border-line-2 bg-surface px-5 py-10 text-center sm:min-h-[520px]'}>
       <div className="flex max-w-[420px] flex-col items-center gap-2.5">

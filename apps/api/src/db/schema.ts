@@ -193,6 +193,8 @@ export const events = sqliteTable('events', {
   deletedAt: ts('deleted_at'),
   /** Where new full-size files go: R2 (`frameline`) or the studio's connected Google Drive (`drive`). */
   originalsIn: text('originals_in', { enum: ['frameline', 'drive'] }).notNull().default('frameline'),
+  /** Where its photos come from, never both: Google Drive or a computer. Null: from before the split, or not decided yet (services/gallery-kind.ts). */
+  photosFrom: text('photos_from', { enum: ['drive', 'computer'] }),
   /** The event's folder in the studio's Drive (Frameline / <event>), made on the first Drive upload. */
   driveFolderId: text('drive_folder_id'),
 }, (t) => [uniqueIndex('events_short_uq').on(t.shortId), index('events_studio_idx').on(t.studioId, t.createdAt)])

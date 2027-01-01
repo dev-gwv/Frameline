@@ -129,6 +129,8 @@ export interface EventHost {
   invitedAt?: string
 }
 
+export type PhotosFrom = 'drive' | 'computer'
+
 export interface PhotoEvent {
   id: ID
   shortId: string // 6402F9F
@@ -155,6 +157,11 @@ export interface PhotoEvent {
   deletedAt?: string
   /** Where new full-size files go: Frameline's storage (default) or the studio's Google Drive (setOriginalsIn). */
   originalsIn?: 'frameline' | 'drive'
+  /**
+   * The kind of gallery, never mixed: photos from Google Drive only (full-size files stay there), or uploaded from a
+   * computer only. Unset: made before the split (takes both), or its first photos decide (setPhotosFrom while empty).
+   */
+  photosFrom?: PhotosFrom
   /** The event's folder in the studio's Drive (Frameline → event), once the first upload to Drive made it. */
   driveFolderId?: string
 }

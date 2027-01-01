@@ -20,6 +20,7 @@ import { moreRoom } from '../lib/features'
 import { eventForMember } from '../services/events'
 import { assertCovered } from '../services/sa-cover'
 import { driveOnly, needsStoragePlan } from '../services/storage-plan'
+import { driveGallery, kindFor, saveKind } from '../services/gallery-kind'
 import { emit } from '../services/realtime'
 import { queuePartnerNotice } from '../services/partner-notify'
 import { addPhotos, showOnceWebCopy, type StoredFile } from '../services/add-photos'
@@ -231,8 +232,12 @@ uploadRoutes.openapi(createRoute({
   // No storage here (Studio AutoPilot without a Frameline plan): the files go to the studio's own Drive, counted
   // against its Studio AutoPilot plan.
   const only = await driveOnly(c.env, db, m.studioId)
+  if (guestUpload && ev.photosFrom === 'drive') throw driveGallery()
+  // A Drive gallery refuses; an undecided one becomes a storage gallery, saved once the upload is allowed.
+  const kind = guestUpload ? null : await kindFor(c.env, db, ev, 'computer')
   if (only) {
     if (guestUpload) throw needsStoragePlan('Guest uploads come with a Frameline plan.')
+    if (ev.photosFrom === 'computer') throw needsStoragePlan('Uploading from a computer comes with a Frameline plan.')
     await requireConnection(c.env, m.studioId)
     await assertCovered(db, m.studioId, input.files.length)
     if (ev.originalsIn !== 'drive') {
@@ -248,6 +253,8 @@ uploadRoutes.openapi(createRoute({
     const left = Math.max(0, ev.photoLimit - ev.photoCount)
     throw new AppError(402, 'event_limit_reached', 'Event photo limit reached', `${ev.name} has room for ${left} more ${left === 1 ? 'photo' : 'photos'}. Add a photo pack to this event to upload more.`)
   }
+
+  await saveKind(db, ev, kind)
 
   // Originals in the studio's Drive: guest uploads and registered URLs still go to R2.
   const drive = ev.originalsIn === 'drive' && !guestUpload && input.files.some((f) => !f.url && !f.external)

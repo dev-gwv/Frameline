@@ -7,6 +7,7 @@ import { useApi, useServerFeatures } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { GoogleDriveIcon } from '../../lib/drive'
 import { useAction, useDrive } from '../../lib/queries'
+import { useKindOf } from '../../lib/gallery-kind'
 import { useParamState } from '../../lib/url'
 import { daysLeft, recentFirst } from '../events/lib'
 
@@ -20,7 +21,7 @@ export function focusEvent(events: PhotoEvent[]) {
 export function NextStepCard({ event }: { event?: PhotoEvent }) {
   const navigate = useNavigate()
   const [, set] = useParamState()
-  const { driveImport } = useServerFeatures()
+  const kindOf = useKindOf()
   if (!event) {
     return (
       <Card padded={false} className="grid overflow-hidden sm:grid-cols-[200px_1fr]">
@@ -34,6 +35,7 @@ export function NextStepCard({ event }: { event?: PhotoEvent }) {
     )
   }
   const empty = event.photoCount === 0
+  const kind = kindOf(event)
   return (
     <Card padded={false} className="grid overflow-hidden sm:grid-cols-[220px_1fr]">
       <CoverMosaic tones={event.coverTones} className="h-[120px] sm:h-auto sm:min-h-[180px]" empty={empty ? <ImageIcon size={30} aria-hidden /> : undefined} />
@@ -49,8 +51,8 @@ export function NextStepCard({ event }: { event?: PhotoEvent }) {
         <div className="flex w-full flex-wrap gap-2">
           {empty
             ? <>
-                <Button variant="primary" className="max-sm:h-[46px] max-sm:flex-1" icon={<Upload size={15} />} onClick={() => navigate(`/events/${event.id}?modal=upload`)}>Add photos</Button>
-                {driveImport && <Button className="max-sm:h-[46px] max-sm:flex-1" icon={<GoogleDriveIcon size={15} />} onClick={() => navigate(`/events/${event.id}?modal=import`)}>From Google Drive</Button>}
+                {kind.upload && <Button variant="primary" className="max-sm:h-[46px] max-sm:flex-1" icon={<Upload size={15} />} onClick={() => navigate(`/events/${event.id}?modal=upload`)}>Add photos</Button>}
+                {kind.drive && <Button variant={kind.upload ? 'secondary' : 'primary'} className="max-sm:h-[46px] max-sm:flex-1" icon={<GoogleDriveIcon size={15} />} onClick={() => navigate(`/events/${event.id}?modal=import`)}>From Google Drive</Button>}
               </>
             :<Button variant="primary" className="max-sm:h-[46px] max-sm:flex-1" icon={<Share2 size={15} />} onClick={() => navigate(`/events/${event.id}?modal=share`)}>Share with guests</Button>}
           <Button variant="ghost" className="max-sm:h-[46px]" onClick={() => navigate(`/events/${event.id}`)}>Open event</Button>

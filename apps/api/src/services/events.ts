@@ -8,7 +8,8 @@ import { newId, newShortId, nowIso } from '../lib/ids'
 
 type EventTypeId = (typeof schema.events.$inferInsert)['type']
 import { assertEventVisible, type Membership } from './access'
-import { driveOnly } from './storage-plan'
+import { driveOnly, needsStoragePlan } from './storage-plan'
+import { kindPatch } from './gallery-kind'
 
 /** Loads an event by id or short id, scoped to the caller's studio (uploaders: assigned events only). Trashed events 404 unless asked for. */
 export async function eventForMember(db: DB, m: Membership, idOrShort: string, opts: { includeDeleted?: boolean } = {}) {
@@ -63,6 +64,8 @@ export interface NewEvent {
   host?: { email: string; phone?: string }
   /** Where full-size files go; unset follows the studio's Drive default. "drive" needs a working connection. */
   originalsIn?: 'frameline' | 'drive'
+  /** The kind of gallery (services/gallery-kind.ts); wins over `originalsIn`, needs no Drive connection yet. */
+  photosFrom?: 'drive' | 'computer'
   /** Settings that win over the preset's, e.g. a partner's own defaults. */
   overrides?: Partial<(typeof schema.events.$inferInsert)['settings']>
 }
@@ -91,13 +94,15 @@ export async function createEvent(env: Env, db: DB, studioId: string, input: New
     hosts: input.host ? [{ id: newId('h'), name: input.host.email.split('@')[0], email: input.host.email, phone: input.host.phone, role: 'client', access: 'full', status: 'invited', invitedAt: now }] : [],
     highlights: true, plan: 'subscription',
   }
-  // Originals in Drive when asked for, or when the studio's Drive is connected and set as the default. A studio
-  // without storage here (services/storage-plan.ts) has no other place for them.
+  // A Drive gallery when asked for, or when the studio's Drive is connected and set as the default. A studio without
+  // storage here (services/storage-plan.ts) has no other kind. Nothing said: the first photos decide.
   const only = await driveOnly(env, db, studioId)
-  if (only || input.originalsIn !== 'frameline') {
+  if (only && input.photosFrom === 'computer') throw needsStoragePlan('Uploading from a computer comes with a Frameline plan.')
+  if (only || input.photosFrom) Object.assign(row, kindPatch(only ? 'drive' : input.photosFrom!))
+  else if (input.originalsIn !== 'frameline') {
     const [drive] = await db.select({ status: schema.driveConnections.status, def: schema.driveConnections.defaultForNewEvents }).from(schema.driveConnections).where(eq(schema.driveConnections.studioId, studioId)).limit(1)
     if (input.originalsIn === 'drive' && drive?.status !== 'ok') throw new AppError(409, 'drive_not_connected', 'Google Drive isn’t connected', 'Connect Google Drive in Settings, or keep this event’s originals in Frameline.')
-    if (drive?.status === 'ok' && (only || input.originalsIn === 'drive' || drive.def)) row.originalsIn = 'drive'
+    if (drive?.status === 'ok' && (input.originalsIn === 'drive' || drive.def)) Object.assign(row, kindPatch('drive'))
   }
   await db.batch([
     db.insert(schema.events).values(row),

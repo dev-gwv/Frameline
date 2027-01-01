@@ -1,44 +1,49 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CalendarPlus, ChevronRight, Plus, Search } from 'lucide-react'
 import { fmt, type PhotoEvent } from '@frameline/shared'
 import { Button, CoverMosaic, EmptyState, EventStatusChip, Input, Modal, Skeleton } from '@frameline/ui'
 import { useServerFeatures } from '../../lib/api'
+import { useKindOf } from '../../lib/gallery-kind'
+import { useDriveOnly } from '../../lib/queries'
 import { useParamState } from '../../lib/url'
 import { daysLeft, matchesQuery, photoLine, recentFirst } from '../events/lib'
 
 /**
  * "Upload photos to…": which event? Opens with `?upload=1` (Home's Upload photos, search), or `?upload=drive`
  * ("Import from Google Drive to…"). Live and uploading events first; picking one opens that event's upload or
- * import dialog.
+ * import dialog. Only galleries that take that kind of photo are listed.
  */
 export function UploadPicker({ events, loading }: { events: PhotoEvent[]; loading: boolean }) {
   const navigate = useNavigate()
   const [params, set] = useParamState()
   const { driveImport } = useServerFeatures()
-  const drive = params.get('upload') === 'drive' && driveImport
-  const open = params.get('upload') === '1' || drive
+  const driveOnly = useDriveOnly()
+  const kindOf = useKindOf()
+  const asked = params.get('upload')
+  const drive = driveImport && (asked === 'drive' || (asked === '1' && driveOnly))
+  const open = asked === '1' || drive
   const [q, setQ] = useState('')
   useEffect(() => { if (open) setQ('') }, [open])
 
-  const all = useMemo(() => recentFirst(events.filter((e) => e.status !== 'archived')), [events])
+  const all = recentFirst(events.filter((e) => e.status !== 'archived' && (drive ? kindOf(e).drive : kindOf(e).upload)))
   const shown = all.filter((e) => matchesQuery(e, q))
   const close = () => set({ upload: undefined })
-  const newEvent = () => set({ upload: undefined, new: '1' })
+  const newEvent = () => set({ upload: undefined, new: '1', kind: drive ? 'drive' : undefined })
 
   return (
     <Modal open={open} onOpenChange={(v) => !v && close()} title={drive ? 'Import from Google Drive to…' : 'Upload photos to…'} width={480}
       footer={all.length > 0 ? (
         <button type="button" onClick={newEvent} className="mr-auto inline-flex min-h-[38px] items-center gap-1.5 text-[13px] font-bold text-accent-text hover:underline">
-          <Plus size={14} aria-hidden />New event instead
+          <Plus size={14} aria-hidden />{drive ? 'New Drive gallery instead' : 'New event instead'}
         </button>
       ) : undefined}>
       {loading ? (
         <div className="flex flex-col gap-3">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-11" />)}</div>
       ) : all.length === 0 ? (
-        <EmptyState className="py-8" icon={<CalendarPlus size={22} />} title="Create an event first"
+        <EmptyState className="py-8" icon={<CalendarPlus size={22} />} title={drive ? 'Create a Drive gallery first' : 'Create an event first'}
           body="Photos always go into an event, so guests get one link for all of them."
-          action={<Button variant="primary" icon={<Plus size={15} />} onClick={newEvent}>New event</Button>} />
+          action={<Button variant="primary" icon={<Plus size={15} />} onClick={newEvent}>{drive ? 'New Drive gallery' : 'New event'}</Button>} />
       ) : (
         <>
           <Input icon={<Search size={15} />} placeholder="Search events" aria-label="Search events" type="search" autoFocus value={q} onChange={(e) => setQ(e.target.value)} />

@@ -124,6 +124,8 @@ const Gallery = z.object({
   guests: z.number().int().optional(),
   /** Where new full-size files go: Frameline, or the studio's Google Drive. */
   originalsIn: z.enum(['frameline', 'drive']),
+  /** The kind of gallery: from Google Drive only, or uploaded only; null takes either until its first photos decide. */
+  photosFrom: z.enum(['drive', 'computer']).nullable(),
   adminPath: z.string(),
   /** The admin page that imports from Google Drive into this gallery (an sso `to`). */
   importPath: z.string(),
@@ -140,7 +142,7 @@ const galleryFrom = (c: Context<AppEnv>, projectId: string, e: EventRow) => ({
   facePrivacy: e.settings.facePrivacy && e.settings.faceSearch,
   expiresAt: e.expiresAt,
   visits: (e.visits?.web ?? 0) + (e.visits?.android ?? 0) + (e.visits?.ios ?? 0),
-  originalsIn: e.originalsIn,
+  originalsIn: e.originalsIn, photosFrom: e.photosFrom,
   adminPath: `/events/${e.id}`, importPath: `/events/${e.id}?modal=import`, createdAt: e.createdAt,
 })
 
@@ -181,6 +183,7 @@ integrationRoutes.openapi(createRoute({
       city: z.string().trim().max(120).default(''),
       type: z.enum(['wedding', 'engagement', 'couple', 'family', 'baby', 'birthday', 'corporate', 'school', 'sports', 'product', 'real-estate', 'themed', 'other']).default('wedding'),
       originalsIn: z.enum(['frameline', 'drive']).optional().openapi({ description: 'Keep full-size photos in the studio\'s Google Drive. Unset: the studio\'s Drive default. "drive" without a working Drive connection is 409 drive_not_connected.' }),
+      photosFrom: z.enum(['drive', 'computer']).optional().openapi({ description: 'The kind of gallery, which never mixes: from Google Drive only, or uploaded only. Wins over originalsIn. Neither given: the studio\'s Drive default, else the first photos decide.' }),
     })),
   },
   responses: { 200: json(Gallery, 'Already made'), 201: json(Gallery, 'Made'), ...problems(401, 409, 422, 501) },
@@ -202,7 +205,7 @@ integrationRoutes.openapi(createRoute({
   }
   const made = await createEvent(c.env, db, studioId, {
     name: input.name, date: input.date, city: input.city, type: input.type, preset: 'private-family', guestUploadLimit: 300,
-    overrides: SA_GALLERY, originalsIn: input.originalsIn,
+    overrides: SA_GALLERY, originalsIn: input.originalsIn, photosFrom: input.photosFrom,
   })
   const winner = await link(db, 'event', key, made)
   // Two presses at once: the first to link wins, and the loser's empty event is removed again.
@@ -335,7 +338,7 @@ integrationRoutes.openapi(createRoute({
     ? { planId: plan.id, planPeriod: 'yearly', photosLimit: plan.photos, onTrial: false, validTill: new Date(Date.now() + 365 * 86_400_000).toISOString() }
     : { planId: 'starter', onTrial: true, photosLimit: TRIAL_PHOTOS, validTill: new Date().toISOString() }).where(eq(schema.studios.id, studioId)).run()
   // Back to Drive only: new files have nowhere else to go.
-  if (!plan) await db.update(schema.events).set({ originalsIn: 'drive' }).where(and(eq(schema.events.studioId, studioId), sql`EXISTS (SELECT 1 FROM drive_connections WHERE studio_id = ${studioId})`)).run()
+  if (!plan) await db.update(schema.events).set({ originalsIn: 'drive' }).where(and(eq(schema.events.studioId, studioId), isNull(schema.events.photosFrom), sql`EXISTS (SELECT 1 FROM drive_connections WHERE studio_id = ${studioId})`)).run()
   audit(c, 'plan.set', { type: 'studio', id: studioId }, { plan: plan?.id ?? null, via: STUDIO_AUTOPILOT })
   emit(c, studioId, 'studio', 'usage', 'events')
   const [s] = await db.select().from(schema.studios).where(eq(schema.studios.id, studioId)).limit(1)

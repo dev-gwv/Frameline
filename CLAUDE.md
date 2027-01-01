@@ -106,6 +106,14 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   (`useDriveOnly`, `DriveFirst.tsx`); `drive.only` tells Studio AutoPilot. The team gives or takes back a Frameline
   plan from Studio AutoPilot's Studio Access Manager (`POST .../plan`). Studios that joined Frameline directly are
   untouched. **Switch: wrangler var `SA_DRIVE_ONLY`, "off" until the owner has told the active studios; then "on".**
+- **Drive galleries and storage galleries never mix** (owner, 1 Jan 2027: "keep the import drive feature seperate and
+  standalone ... from the normal storage"; migration 0021, `services/gallery-kind.ts`). `events.photos_from`: `drive` =
+  photos from Google Drive only (original stays there, 2048 px copy here, one photo each on the plan, no guest uploads);
+  `computer` = uploads only. Null = made before the split (takes both, leave it), or undecided: its first photos decide
+  (Studio AutoPilot's Create gallery without a choice). Refusals 409 `drive_gallery`, `storage_gallery`; the kind changes only
+  while empty (`PUT /events/:id/photos-from`). Drive-only studios always get `drive`. Studio app: **Drive galleries**
+  (`/drive`) beside Events, `lib/gallery-kind.ts` (`useGalleryKind`) decides which buttons show, and the wrong `?modal=` opens
+  the right window. Studio AutoPilot sends and reads `photosFrom`.
 - **An imported original is here only while it is processed** (31 Dec, on whatever the switch says): `storage: drive` +
   `source: drive` photos are copied to R2, faces found in the full-size file, then the original and the 3072 copy are
   deleted (`dropStaged`; `sweepStaged` daily for the leftovers). Imports before that keep their copy.
@@ -194,6 +202,7 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   card menu; ⌘K; More menu (`withDrive` in nav.ts); New event "Keep full-size photos in Google Drive"
   (`originalsIn` on POST /events); event Settings "Google Drive" card (folder link, import); viewer "Open in
   Drive" (`Photo.driveFileId`/`originalInDrive`, studio only); a progress line above the grid while imports run.
+  (Since 1 Jan 2027 Upload and From Drive show by the kind of gallery, and New event asks for the kind.)
   Connecting from the import window comes back to it (`startDriveConnect` / `takeDriveReturn`, `lib/drive.tsx`).
 
 ## PINs

@@ -6,9 +6,9 @@ import { Avatar, BottomSheet, LogoMark, Menu, Tip, cn, type MenuItem } from '@fr
 import { useServerFeatures } from '../lib/api'
 import { useAuth, type SessionUser } from '../lib/auth'
 import { embedded, tellParent } from '../lib/embed'
-import { useStudio, useUsage } from '../lib/queries'
+import { useDriveOnly, useEvents, useStudio, useUsage } from '../lib/queries'
 import { CommandPalette } from './CommandPalette'
-import { ACCOUNT_NAV, MORE_NAV, PHONE_MORE_NAV, PHONE_TABS, PRIMARY_NAV, isActive, forRole, isMorePage, uploadTarget, withDrive, withSelling } from './nav'
+import { ACCOUNT_NAV, MORE_NAV, PHONE_MORE_NAV, PHONE_TABS, PRIMARY_NAV, isActive, forRole, isMorePage, uploadTarget, forGalleries, withDrive, withSelling } from './nav'
 import { UploadDock } from './UploadDock'
 
 const ROLE = { owner: 'Owner', editor: 'Editor', uploader: 'Uploader' } as const
@@ -56,6 +56,8 @@ function TopBar({ onSearch }: { onSearch: () => void }) {
   const navigate = useNavigate()
   const { user } = useAuth()
   const { payments, drive } = useServerFeatures()
+  const driveOnly = useDriveOnly()
+  const at = useNavPath()
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-surface pt-[env(safe-area-inset-top)]">
       <div className="flex h-[52px] items-center gap-1 px-4 md:h-14 lg:px-7">
@@ -64,7 +66,7 @@ function TopBar({ onSearch }: { onSearch: () => void }) {
           <span>Frameline</span>
         </Link>
         <nav aria-label="Main" className="hidden h-full items-stretch md:flex">
-          {withSelling(PRIMARY_NAV, payments).map((it) => <TopLink key={it.to} to={it.to} active={isActive(it, pathname)}>{it.label}</TopLink>)}
+          {forGalleries(withDrive(withSelling(PRIMARY_NAV, payments), drive), driveOnly).map((it) => <TopLink key={it.to} to={it.to} active={isActive(it, at)}>{it.label}</TopLink>)}
           <Menu
             align="start" width={600} columns={2}
             items={forRole(withDrive(MORE_NAV, drive), user?.role).map((it): MenuItem => ({ label: it.label, description: it.description, icon: <it.icon size={17} />, onSelect: () => navigate(it.to) }))}
@@ -160,16 +162,27 @@ function AccountMenu() {
   )
 }
 
+/** Where the menu should point: a Drive gallery's pages (/events/…) belong to Drive galleries. */
+function useNavPath(): string {
+  const { pathname } = useLocation()
+  const events = useEvents().data
+  const driveOnly = useDriveOnly()
+  const id = /^\/events\/([^/]+)/.exec(pathname)?.[1]
+  return id && !driveOnly && events?.some((e) => e.photosFrom === 'drive' && (e.id === id || e.shortId === id)) ? '/drive' : pathname
+}
+
 /* ---------------- Phone ---------------- */
 function PhoneTabs({ onMore, moreOpen }: { onMore: () => void; moreOpen: boolean }) {
   const { pathname, search } = useLocation()
   const navigate = useNavigate()
-  const inMore = moreOpen || (!PHONE_TABS.some((t) => t.to && isActive(t, pathname)))
+  const at = useNavPath()
+  const driveOnly = useDriveOnly()
+  const inMore = moreOpen || (!PHONE_TABS.some((t) => t.to && isActive(t, at)))
   return (
     <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
       {PHONE_TABS.map((t) => {
-        const on = t.to ? isActive(t, pathname) && !moreOpen : t.action === 'more' && inMore
-        const inner = <><t.icon size={20} aria-hidden /><span>{t.label}</span></>
+        const on = t.to ? isActive(t, at) && !moreOpen : t.action === 'more' && inMore
+        const inner = <><t.icon size={20} aria-hidden /><span>{driveOnly && t.to === '/events' ? 'Galleries' : driveOnly && t.action === 'upload' ? 'Add photos' : t.label}</span></>
         const cls = cn('flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-[11px] font-bold', on ? 'text-accent-text' : 'text-ink-3')
         return t.to
           ? <NavLink key={t.label} to={t.to} end={t.to === '/'} className={cls} aria-current={on ? 'page' : undefined}>{inner}</NavLink>
@@ -186,12 +199,13 @@ function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (v: bo
   const studio = useStudio().data
   const signOut = useSignOut()
   const { payments, drive } = useServerFeatures()
+  const driveOnly = useDriveOnly()
   const row = 'flex min-h-[48px] items-center gap-3 rounded-control px-2 text-[14px] font-bold hover:bg-sunk'
   return (
     <BottomSheet open={open} onOpenChange={onOpenChange} title="More">
       <h2 className="px-2 pb-2 pt-1 font-sans text-[16px] font-extrabold">More</h2>
       <div className="grid grid-cols-2 gap-1">
-        {forRole(withDrive(withSelling(PHONE_MORE_NAV, payments), drive), user?.role).map((it) => (
+        {forRole(forGalleries(withDrive(withSelling(PHONE_MORE_NAV, payments), drive), driveOnly), user?.role).map((it) => (
           <Link key={it.to} to={it.to} onClick={() => onOpenChange(false)} className="flex min-h-[64px] items-start gap-2.5 rounded-control p-2 hover:bg-sunk">
             <span className="mt-0.5 text-ink-2"><it.icon size={18} /></span>
             <span className="min-w-0">

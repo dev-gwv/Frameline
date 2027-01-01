@@ -156,7 +156,7 @@ export function createSeed(): SeedState {
     ev('ev_marathon', '91B7F3A', 'Coastal Half Marathon', 'sports', '2026-08-17', 'Mumbai', 'live', 5820, 10000, [8800, 2500, 740], 3302, '2027-08-17', [8, 5, 9], { access: 'link', facePrivacy: false, downloads: 'none', storeEnabled: true, requireRegistration: false }),
     ev('ev_anaya', '5D22E80', 'Anaya’s First Birthday', 'baby', '2026-10-04', 'Bengaluru', 'draft', 0, 2000, [0, 0, 0], 0, '2027-10-04', [11, 2, 10]),
     ev('ev_kapoor', '2A6F1C9', 'Kapoor Engagement', 'engagement', '2026-07-19', 'Delhi', 'archived', 734, 2000, [1200, 360, 120], 540, '2027-07-19', [6, 0, 11]),
-    ev('ev_portfolio', 'E4B0937', 'Studio Portfolio 2026', 'other', '2026-01-01', 'Mumbai', 'live', 88, 1000, [500, 100, 40], 0, '2027-01-01', [3, 12, 7], { access: 'link', facePrivacy: false, requireRegistration: false }),
+    ev('ev_portfolio', 'E4B0937', 'Studio Portfolio 2026', 'other', '2026-01-01', 'Mumbai', 'live', 88, 1000, [500, 100, 40], 0, '2031-01-01', [3, 12, 7], { access: 'link', facePrivacy: false, requireRegistration: false }),
   ]
   events[0].hosts = [
     { id: 'h1', name: 'Priya Rao', email: 'priya.rao@gmail.com', phone: '+91 99870 22113', role: 'client', access: 'full', status: 'accepted', invitedAt: iso('2026-09-10T12:00:00') },

@@ -7,7 +7,8 @@ import { CSS } from '@dnd-kit/utilities'
 import { fmt, type Album, type ID, type PhotoEvent } from '@frameline/shared'
 import { Chip, Input, Menu, Toggle, cn, useToast } from '@frameline/ui'
 import { errorMessage, useApi } from '../../lib/api'
-import { useDriveOnly, useNeedsYou } from '../../lib/queries'
+import { useNeedsYou } from '../../lib/queries'
+import { useGalleryKind } from '../../lib/gallery-kind'
 import { trashWithUndo, usePendingDeletes } from './pending'
 import { photosLabel } from './lib'
 
@@ -109,7 +110,7 @@ export function AlbumRail({ event, albums, selected, onSelect }: Props) {
 }
 
 function GuestRow({ event, album, fresh, active, onSelect }: { event: PhotoEvent; album?: Album; fresh: number; active: boolean; onSelect: (id?: ID) => void }) {
-  const driveOnly = useDriveOnly()
+  const driveOnly = useGalleryKind(event).light
   // Photos guests added before stay in reach; an empty one is only shown where guests can add to it.
   if (driveOnly && !album?.photoCount) return null
   if (!album || (!event.settings.guestUploads && !driveOnly)) {
@@ -187,7 +188,7 @@ function PhoneChips({ event, rail, ordered, selected, onSelect }: { event: Photo
   const [adding, setAdding] = useState(false)
   const [renaming, setRenaming] = useState<Album | null>(null)
   const current = ordered.find((a) => a.id === selected)
-  const driveOnly = useDriveOnly()
+  const driveOnly = useGalleryKind(event).light
   const chips: { id?: ID; name: string; count: number }[] = [
     { id: undefined, name: 'All', count: rail.allCount },
     ...ordered.map((a) => ({ id: a.id, name: a.name, count: a.photoCount })),

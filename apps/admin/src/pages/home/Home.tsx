@@ -5,7 +5,7 @@ import { Button, EmptyState, Page, Skeleton } from '@frameline/ui'
 import { useServerFeatures } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { GoogleDriveIcon } from '../../lib/drive'
-import { useEvents, useStudio, useWatermark } from '../../lib/queries'
+import { useDriveOnly, useEvents, useStudio, useWatermark } from '../../lib/queries'
 import { useParamState } from '../../lib/url'
 import { useUploads } from '../../layout/UploadDock'
 import { QueryError } from '../system'
@@ -32,6 +32,7 @@ export default function Home() {
   const watermark = useWatermark()
   const { jobs } = useUploads()
   const { driveImport } = useServerFeatures()
+  const driveOnly = useDriveOnly()
   const list = useMemo(() => events.data ?? [], [events.data])
   const { actions, dialogs } = useEventActions(list)
 
@@ -74,7 +75,7 @@ export default function Home() {
       title={`${greeting()}${name ? `, ${name}` : ''}`}
       subtitle={events.data ? statusSentence(list, uploadingIds) : <Skeleton className="mt-1 h-4 w-72 max-w-full" />}
       actions={<>
-        <Button icon={<Upload size={15} />} className="max-sm:h-[46px] max-sm:flex-1" onClick={() => set({ upload: '1' })}>Upload photos</Button>
+        {!driveOnly && <Button icon={<Upload size={15} />} className="max-sm:h-[46px] max-sm:flex-1" onClick={() => set({ upload: '1' })}>Upload photos</Button>}
         {driveImport && <Button icon={<GoogleDriveIcon size={15} />} className="max-sm:h-[46px]" title="Import from Google Drive" onClick={() => set({ upload: 'drive' })}><span className="max-sm:hidden">Import from Drive</span><span className="sm:hidden">Drive</span></Button>}
         <Button variant="primary" icon={<Plus size={15} />} className="max-sm:h-[46px] max-sm:flex-1" onClick={() => set({ new: '1' })}>New event</Button>
       </>}>

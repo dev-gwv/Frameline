@@ -77,8 +77,9 @@ async function eventByShortId(c: Context<AppEnv>, shortId: string): Promise<{ e:
   if (!row) throw new NotFound('Gallery', shortId.toUpperCase())
   // Every guest rule below reads these: with the AI features off, no gallery depends on face finding.
   const settings = effectiveSettings(c.env, row.e.settings)
-  // Guests' photos can only be kept with Frameline: off for a studio without storage here (services/storage-plan.ts).
-  if (settings.guestUploads && await driveOnly(c.env, getDb(c.env.DB), row.e.studioId)) settings.guestUploads = false
+  // Guests' photos can only be kept with Frameline: off in a Drive gallery, and for a studio without storage
+  // here (services/storage-plan.ts).
+  if (settings.guestUploads && (row.e.photosFrom === 'drive' || await driveOnly(c.env, getDb(c.env.DB), row.e.studioId))) settings.guestUploads = false
   return { ...row, e: { ...row.e, settings } }
 }
 

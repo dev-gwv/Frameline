@@ -4,8 +4,9 @@ import { Archive, Eye, Film, MoreHorizontal, ScanFace, Share2, Upload } from 'lu
 import { fmt, type EventStats, type PhotoEvent } from '@frameline/shared'
 import { Button, CountBadge, EventStatusChip, Menu, Skeleton, cn, useToast } from '@frameline/ui'
 import { errorMessage, useApi, useServerFeatures } from '../../lib/api'
-import { useDrive, useEvent, useEventStats, useGuestsAttention } from '../../lib/queries'
+import { useDrive, useDriveOnly, useEvent, useEventStats, useGuestsAttention } from '../../lib/queries'
 import { BackLink, galleryUrl, useModalParam } from '../../lib/url'
+import { useGalleryKind } from '../../lib/gallery-kind'
 import { GoogleDriveIcon } from '../../lib/drive'
 import { EventModals } from '../workspace/EventModals'
 import { QueryError } from '../system'
@@ -63,7 +64,9 @@ function EventHeader({ event }: { event: PhotoEvent }) {
   const toast = useToast()
   const badge = useGuestsAttention(event.id)
   const stats = useEventStats(event.id).data
-  const { ai, drive: driveOn, driveImport } = useServerFeatures()
+  const { ai, drive: driveOn } = useServerFeatures()
+  const kind = useGalleryKind(event)
+  const driveOnly = useDriveOnly()
   const finding = ai ? findingFaces(event, stats) : null
   // Originals in Drive while Google no longer lets Frameline in: uploads and full-size downloads need a reconnect.
   const drive = useDrive(driveOn && event.originalsIn === 'drive').data
@@ -89,7 +92,7 @@ function EventHeader({ event }: { event: PhotoEvent }) {
       <div className="mx-auto w-full max-w-[1200px] px-4 pt-3 sm:px-6 sm:pt-4">
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
           <div className="min-w-0">
-            <BackLink to="/events">Events</BackLink>
+            {driveOnly || event.photosFrom !== 'drive' ? <BackLink to="/events">{driveOnly ? 'Drive galleries' : 'Events'}</BackLink> : <BackLink to="/drive">Drive galleries</BackLink>}
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <h1 className="font-display text-[20px] font-semibold leading-tight sm:text-[24px]">{event.name}</h1>
               <EventStatusChip status={event.status} expiresInDays={fmt.daysUntil(event.expiresAt)} />
@@ -110,15 +113,16 @@ function EventHeader({ event }: { event: PhotoEvent }) {
               ]}
               trigger={<Button variant="ghost" size="icon" aria-label="More event actions" className="max-sm:h-11 max-sm:w-11"><MoreHorizontal size={18} /></Button>}
             />
-            <Button icon={<Upload size={15} />} onClick={() => m.open('upload')} className="max-sm:h-11 max-sm:flex-1">Upload</Button>
+            {kind.upload && <Button icon={<Upload size={15} />} onClick={() => m.open('upload')} className="max-sm:h-11 max-sm:flex-1">Upload</Button>}
             {/* Phones: the Drive mark alone, so Upload and Share keep their room. */}
-            {driveImport && <Button icon={<GoogleDriveIcon size={16} />} onClick={() => m.open('import')} title="Import from Google Drive" className="max-sm:h-11 max-sm:w-11 max-sm:shrink-0 max-sm:px-0"><span className="max-sm:sr-only">From Drive</span></Button>}
+            {kind.drive && !kind.upload && <Button icon={<GoogleDriveIcon size={16} />} onClick={() => m.open('import')} title="Import from Google Drive" className="max-sm:h-11 max-sm:flex-1">From Drive</Button>}
+            {kind.drive && kind.upload && <Button icon={<GoogleDriveIcon size={16} />} onClick={() => m.open('import')} title="Import from Google Drive" className="max-sm:h-11 max-sm:w-11 max-sm:shrink-0 max-sm:px-0"><span className="max-sm:sr-only">From Drive</span></Button>}
             <Button variant="primary" icon={<Share2 size={15} />} onClick={() => m.open('share', { tab: 'link' })} className="max-sm:h-11 max-sm:flex-1">Share</Button>
           </div>
         </div>
         {driveLost && (
           <p role="alert" className="mt-3 rounded-[10px] bg-bad-soft px-3 py-2.5 text-[12.5px] text-bad">
-            Google Drive is no longer connected, so this event can’t take uploads and guests get 2048 px copies instead of full-size photos. <Link to="/settings/drive" className="font-bold underline">Reconnect Google Drive</Link>
+            Google Drive is no longer connected, so this event can’t take new photos and guests get 2048 px copies instead of full-size photos. <Link to="/settings/drive" className="font-bold underline">Reconnect Google Drive</Link>
           </p>
         )}
         <nav aria-label="Event sections" className="mt-3 flex gap-[22px] overflow-x-auto scrollbar-none sm:mt-3.5">

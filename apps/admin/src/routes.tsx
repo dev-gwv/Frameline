@@ -48,6 +48,7 @@ export const router = createBrowserRouter([
         // ── Home & events (C) ──
         { index: true, element: page(() => import('./pages/home/Home')) },
         { path: '/events', element: page(() => import('./pages/events/Events')) },
+        { path: '/drive', element: page(() => import('./pages/events/DriveGalleries')) },
         // ── Event page: shared header + tabs (Foundation); tabs owned by A (Photos) and B (Guests, Settings) ──
         { path: '/events/:eventId', element: page(() => import('./pages/event/EventLayout')), children: [
           { index: true, element: tab(() => import('./pages/workspace/Workspace')) },

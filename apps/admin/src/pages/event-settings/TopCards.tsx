@@ -150,6 +150,13 @@ export function GuestUploadsCard({ event, set }: CardProps) {
       </SettingsCard>
     )
   }
+  if (event.photosFrom === 'drive') {
+    return (
+      <SettingsCard id="guest-uploads" title="Guest uploads">
+        <SettingRow icon={<Upload size={15} />} title="Not in a Drive gallery" description="Its photos come from your Google Drive only. Make a storage gallery when you want guests to add their own." />
+      </SettingsCard>
+    )
+  }
   return (
     <SettingsCard id="guest-uploads" title="Guest uploads">
       <ToggleRow

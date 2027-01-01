@@ -454,3 +454,76 @@ describe('originals kept in the studio’s Drive', () => {
     expect(ok.json.originalsIn).toBe('drive')
   })
 })
+
+describe('Drive galleries and storage galleries never mix', () => {
+  const make = async (name: string, more: object = {}) => {
+    const ev = await call('/v1/events', { token: await tokenFor('owner'), body: { name, date: '2026-12-05', city: 'Pune', type: 'wedding', preset: 'private-family', ...more } })
+    expect(ev.status).toBe(201)
+    const album = await call(`/v1/events/${ev.json.id}/albums`, { token: await tokenFor('owner'), body: { name: 'Haldi' } })
+    return { id: ev.json.id as string, shortId: ev.json.shortId as string, albumId: album.json.id as string, json: ev.json }
+  }
+  const upload = async (g: { id: string; albumId: string }) => call(`/v1/events/${g.id}/uploads`, { token: await tokenFor('editor'), body: { albumId: g.albumId, quality: 'original', files: [{ filename: 'a.jpg', size: 10, contentType: 'image/jpeg' }] } })
+  const bring = async (g: { id: string; albumId: string }, fileId: string) => call(`/v1/events/${g.id}/drive-imports`, { token: await tokenFor('editor'), body: { name: 'Haldi', quality: 'original', items: [{ fileId, name: 'H.JPG', size: JPEG.byteLength, mimeType: 'image/jpeg', albumId: g.albumId }] } })
+  const kind = async (g: { id: string }) => (await call(`/v1/events/${g.id}`, { token: await tokenFor('editor') })).json.photosFrom
+  const file = (id: string): FakeFile => ({ id, name: 'H.JPG', mimeType: 'image/jpeg', size: JPEG.byteLength })
+  const change = async (g: { id: string }, from: string) => call(`/v1/events/${g.id}/photos-from`, { method: 'PUT', token: await tokenFor('editor'), body: { from } })
+
+  it('a Drive gallery takes photos from Drive only, keeps no full-size file, and counts each photo once', async () => {
+    // It can be made before Drive is connected.
+    await db().delete(schema.driveConnections).where(eq(schema.driveConnections.studioId, STUDIO)).run()
+    const g = await make('From Drive', { photosFrom: 'drive' })
+    expect(g.json).toMatchObject({ photosFrom: 'drive', originalsIn: 'drive' })
+    await connectStudio()
+    fakeGoogle({ files: [file('fileKindDrive01')] })
+    expect((await upload(g)).json.code).toBe('drive_gallery')
+    expect((await call(`/v1/public/events/${g.shortId}`)).json.settings.guestUploads).toBe(false)
+
+    const used = async () => (await db().select().from(schema.studios).where(eq(schema.studios.id, STUDIO)))[0]!.photosUsed
+    const before = await used()
+    expect((await bring(g, 'fileKindDrive01')).status).toBe(201)
+    expect((await change(g, 'computer')).json.code).toBe('gallery_not_empty') // an import is running
+    await runQueue()
+    const [photo] = await db().select().from(schema.photos).where(eq(schema.photos.eventId, g.id))
+    expect(photo).toMatchObject({ storage: 'drive', source: 'drive' })
+    expect(await used()).toBe(before + 1)
+    const rows = (await call('/v1/studio/usage/breakdown', { token: await tokenFor('owner') })).json.events
+    expect(rows.find((r: { eventId: string }) => r.eventId === g.id)).toMatchObject({ webPhotos: 1, originals: 0, counted: 1 })
+    expect((await change(g, 'computer')).json.code).toBe('gallery_not_empty')
+  })
+
+  it('a storage gallery refuses Drive, and can change kind only while empty', async () => {
+    await connectStudio()
+    fakeGoogle({ files: [file('fileKindStore01')] })
+    const g = await make('Uploaded', { photosFrom: 'computer' })
+    expect((await bring(g, 'fileKindStore01')).json.code).toBe('storage_gallery')
+    expect((await call(`/v1/events/${g.id}/originals`, { method: 'PUT', token: await tokenFor('editor'), body: { in: 'drive' } })).json.code).toBe('gallery_kind_fixed')
+    expect((await change(g, 'drive')).json).toMatchObject({ photosFrom: 'drive', originalsIn: 'drive' })
+    expect((await change(g, 'computer')).json).toMatchObject({ photosFrom: 'computer', originalsIn: 'frameline' })
+    expect((await upload(g)).status).toBe(201)
+    expect((await change(g, 'drive')).json.code).toBe('gallery_not_empty') // an upload is open
+  })
+
+  it('a gallery nobody chose for is decided by its first photos', async () => {
+    await connectStudio()
+    fakeGoogle({ files: [file('fileKindFirst01'), file('fileKindFirst02')] })
+    await db().update(schema.driveConnections).set({ defaultForNewEvents: false }).run()
+    const a = await make('Uploads first')
+    const b = await make('Drive first')
+    expect(await kind(a)).toBeUndefined()
+    expect((await upload(a)).status).toBe(201)
+    expect(await kind(a)).toBe('computer')
+    expect((await bring(a, 'fileKindFirst01')).json.code).toBe('storage_gallery')
+    expect((await bring(b, 'fileKindFirst02')).status).toBe(201)
+    expect(await kind(b)).toBe('drive')
+    expect((await upload(b)).json.code).toBe('drive_gallery')
+  })
+
+  it('a gallery from before the split keeps taking both', async () => {
+    await connectStudio()
+    fakeGoogle({ files: [file('fileKindOld0001')] })
+    const old = { id: 'ev_riya', albumId: (await anAlbum()).id }
+    expect((await upload(old)).status).toBe(201)
+    expect((await bring(old, 'fileKindOld0001')).status).toBe(201)
+    expect(await kind(old)).toBeUndefined()
+  })
+})

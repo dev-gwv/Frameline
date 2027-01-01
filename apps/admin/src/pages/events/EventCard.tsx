@@ -4,17 +4,19 @@ import { fmt, type PhotoEvent } from '@frameline/shared'
 import { CoverMosaic, EventStatusChip, Menu, Skeleton, type MenuItem } from '@frameline/ui'
 import { useServerFeatures } from '../../lib/api'
 import { GoogleDriveIcon } from '../../lib/drive'
+import { useGalleryKind } from '../../lib/gallery-kind'
 import { daysLeft, photoLine } from './lib'
 import type { EventActions } from './useEventActions'
 
 /** The event card used on Events and Home: cover, status, name, date · city, photo count, ⋯ menu. */
 export function EventCard({ event: e, actions }: { event: PhotoEvent; actions: EventActions }) {
   const navigate = useNavigate()
-  const { drive, driveImport } = useServerFeatures()
+  const { drive } = useServerFeatures()
+  const kind = useGalleryKind(e)
   const archived = e.status === 'archived'
   const items: (MenuItem | 'separator')[] = [
     { label: 'Share', icon: <Share2 size={14} />, onSelect: () => actions.share(e) },
-    ...(driveImport && !archived ? [{ label: 'Import from Google Drive', icon: <GoogleDriveIcon size={14} />, onSelect: () => navigate(`/events/${e.id}?modal=import`) }] : []),
+    ...(kind.drive && !archived ? [{ label: 'Import from Google Drive', icon: <GoogleDriveIcon size={14} />, onSelect: () => navigate(`/events/${e.id}?modal=import`) }] : []),
     { label: 'Copy link', icon: <Link2 size={14} />, onSelect: () => actions.copyLink(e) },
     { label: 'Edit name, date or city', icon: <CalendarDays size={14} />, onSelect: () => actions.edit(e) },
     { label: 'Renew', icon: <CreditCard size={14} />, onSelect: () => actions.renew(e) },

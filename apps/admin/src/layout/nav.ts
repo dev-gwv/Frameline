@@ -24,13 +24,15 @@ export interface NavItem {
 export const PRIMARY_NAV: NavItem[] = [
   { to: '/', label: 'Home', icon: House, description: 'Needs you, your events', keywords: 'dashboard overview start' },
   { to: '/events', label: 'Events', icon: CalendarDays, description: 'Every event and gallery', keywords: 'galleries albums photos', match: ['/events'] },
+  // Galleries whose photos come from Google Drive only; shown while the server can import (withDrive, forGalleries).
+  { to: '/drive', label: 'Drive galleries', icon: HardDrive, description: 'Made from your Google Drive', keywords: 'google drive gdrive import galleries' },
   { to: '/sell', label: 'Sell photos', icon: ShoppingBag, description: 'Orders, prices, wallet and payouts', keywords: 'store orders wallet payouts withdraw prices refund', match: ['/sell'] },
 ]
 
 export const MORE_NAV: NavItem[] = [
   { to: '/watermark', label: 'Watermark', icon: Droplet, description: 'Your name or logo on photos', keywords: 'logo text copyright' },
   // Shown only while the server has Google Drive set up (withDrive).
-  { to: '/settings/drive', label: 'Google Drive', icon: HardDrive, description: 'Import shoots, keep originals in your Drive', keywords: 'gdrive google storage originals connect folder import' },
+  { to: '/settings/drive', label: 'Google Drive', icon: HardDrive, description: 'Connect or change your Google account', keywords: 'gdrive google storage originals connect folder import' },
   ...(FEATURES.cameraSync ? [{ to: '/camera-sync', label: 'Camera sync', icon: Camera, description: 'Photos from your camera while you shoot', keywords: 'ftp live tether wifi' }] : []),
   { to: '/qr', label: 'Smart QR', icon: QrCode, description: 'One printed QR code for every event', keywords: 'poster print scan' },
   ...(FEATURES.broadcasts ? [{ to: '/messages', label: 'Messages to guests', icon: Megaphone, description: 'Send news to people who follow you', keywords: 'broadcast push notification announce' }] : []),
@@ -70,8 +72,8 @@ export const PHONE_TABS: { to: string | null; label: string; icon: LucideIcon; m
   { to: null, label: 'More', icon: LayoutGrid, action: 'more' },
 ]
 
-/** The More sheet's tools on a phone: Sell photos first (it has no bottom tab), then the More menu. */
-export const PHONE_MORE_NAV: NavItem[] = [PRIMARY_NAV[2], ...MORE_NAV]
+/** The More sheet's tools on a phone: the top links without a bottom tab first, then the More menu. */
+export const PHONE_MORE_NAV: NavItem[] = [...PRIMARY_NAV.filter((it) => it.to === '/drive' || it.to === '/sell'), ...MORE_NAV]
 
 /** Where the phone Upload tab goes: the open event's upload modal, else the upload picker on Home. */
 export function uploadTarget(pathname: string, search: string): string {
@@ -96,12 +98,16 @@ export const withSelling = <T extends { to: string | null }>(items: T[], payment
 
 /** The Google Drive page only while the server has Drive set up (server switch `drive`). */
 /** Uploaders can only upload: the pages they can't use only answered with errors. */
-const UPLOADER_PAGES = ['/', '/events', '/settings/security', '/support']
+const UPLOADER_PAGES = ['/', '/events', '/drive', '/settings/security', '/support']
 export const forRole = <T extends { to: string | null }>(items: T[], role?: 'owner' | 'editor' | 'uploader'): T[] =>
   role === 'uploader' ? items.filter((it) => it.to === null || UPLOADER_PAGES.includes(it.to)) : items
 
 export const withDrive = <T extends { to: string | null }>(items: T[], drive: boolean): T[] =>
-  drive ? items : items.filter((it) => it.to !== '/settings/drive')
+  drive ? items : items.filter((it) => it.to !== '/settings/drive' && it.to !== '/drive')
+
+/** A studio with Drive galleries only (useDriveOnly) has one list: Events, called what it is. */
+export const forGalleries = <T extends { to: string | null; label: string }>(items: T[], driveOnly: boolean): T[] =>
+  driveOnly ? items.filter((it) => it.to !== '/drive').map((it) => (it.to === '/events' ? { ...it, label: 'Drive galleries' } : it)) : items
 
 /** True when `pathname` belongs to this nav item. */
 export function isActive(item: { to: string | null; match?: string[] }, pathname: string) {

@@ -798,6 +798,7 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
     startDriveImport: (eventId, input) => request<DriveImport>('POST', `/v1/events/${enc(eventId)}/drive-imports`, { body: input, idempotent: true }),
     listDriveImports: async (eventId) => (await get<{ items: DriveImport[] }>(`/v1/events/${enc(eventId)}/drive-imports`)).items,
     cancelDriveImport: (id) => request<DriveImport>('DELETE', `/v1/drive-imports/${enc(id)}`),
+    setPhotosFrom: (eventId, from) => request<PhotoEvent>('PUT', `/v1/events/${enc(eventId)}/photos-from`, { body: { from } }),
     setOriginalsIn: (eventId, where) => request<PhotoEvent>('PUT', `/v1/events/${enc(eventId)}/originals`, { body: { in: where } }),
 
     // ── Studio: usage, billing ──────────────────────────────────────────────

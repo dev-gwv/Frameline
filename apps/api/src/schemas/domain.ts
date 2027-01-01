@@ -147,6 +147,8 @@ export const PhotoEvent = z.object({
   deletedAt: z.string().optional(),
   /** Where new full-size files go: Frameline's storage, or the studio's connected Google Drive. */
   originalsIn: z.enum(['frameline', 'drive']).optional(),
+  /** The kind of gallery: photos from Google Drive only, or uploaded only. Unset: made before the split (takes both), or decided by its first photos. */
+  photosFrom: z.enum(['drive', 'computer']).optional(),
   /** The event's folder in the studio's Drive (Frameline → event), once the first Drive upload made it. */
   driveFolderId: z.string().optional(),
 }).openapi('PhotoEvent')
@@ -160,6 +162,7 @@ export const NewEventInput = z.object({
   host: z.object({ email: z.email().max(254), phone: z.string().max(40).optional() }).optional(),
   guestUploadLimit: z.number().int().min(0).max(100_000).default(300),
   originalsIn: z.enum(['frameline', 'drive']).optional().openapi({ description: 'Where full-size files go. Default: the studio’s Google Drive setting. "drive" needs a working Drive connection.' }),
+  photosFrom: z.enum(['drive', 'computer']).optional().openapi({ description: 'The kind of gallery, which never mixes: `drive` takes photos from Google Drive only (full-size files stay there), `computer` takes uploads only. Wins over originalsIn. Unset: the studio’s Drive default, else the first photos decide.' }),
 }).strict().openapi('NewEventInput')
 
 // photoLimit, expiresAt and plan are not editable: they change only by paying (packs, renewals, plan changes).

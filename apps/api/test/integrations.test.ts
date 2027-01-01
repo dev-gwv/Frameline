@@ -265,11 +265,16 @@ describe('Google Drive through Studio AutoPilot', () => {
       const cid = uid()
       const sub = uid()
       const first = await api('/events', await mint({ cid, sub, purpose: 'api' }), { projectId: 'd-1', name: 'Drive wedding', date: '2026-12-01T00:00:00.000Z' })
-      expect(first.json).toMatchObject({ originalsIn: 'frameline', importPath: `/events/${first.json.eventId}?modal=import` })
+      expect(first.json).toMatchObject({ photosFrom: 'drive', originalsIn: 'drive', importPath: `/events/${first.json.eventId}?modal=import` })
       const notYet = await api('/studio', await mint({ cid, sub, purpose: 'api' }))
       expect(notYet.json.drive).toMatchObject({ available: true, importAvailable: true, connected: false, needsReconnect: false, settingsPath: '/settings/drive' })
-      // Asking for Drive before it is connected is refused, not quietly ignored.
-      expectProblem(await api('/events', await mint({ cid, sub, purpose: 'api' }), { projectId: 'd-2', name: 'Too early', date: '2026-12-02T00:00:00.000Z', originalsIn: 'drive' }), 409, 'drive_not_connected')
+      // While studios may still store here: asking for Drive before it is connected is refused, and a gallery nobody chose for is undecided.
+      bag.SA_DRIVE_ONLY = 'off'
+      try {
+        expectProblem(await api('/events', await mint({ cid, sub, purpose: 'api' }), { projectId: 'd-2', name: 'Too early', date: '2026-12-02T00:00:00.000Z', originalsIn: 'drive' }), 409, 'drive_not_connected')
+        expect((await api('/events', await mint({ cid, sub, purpose: 'api' }), { projectId: 'd-4', name: 'Undecided', date: '2026-12-02T00:00:00.000Z' })).json).toMatchObject({ photosFrom: null, originalsIn: 'frameline' })
+        expect((await api('/events', await mint({ cid, sub, purpose: 'api' }), { projectId: 'd-5', name: 'Uploads', date: '2026-12-02T00:00:00.000Z', photosFrom: 'computer' })).json.photosFrom).toBe('computer')
+      } finally { delete bag.SA_DRIVE_ONLY }
 
       const ev = await env.DB.prepare('SELECT studio_id FROM events WHERE id = ?').bind(first.json.eventId).first<{ studio_id: string }>()
       const now = new Date().toISOString()
@@ -419,7 +424,15 @@ describe("Studio AutoPilot's plan covers Drive imports", () => {
 
       expect((await call('/v1/studio/usage', { token: owner })).json.storage).toBe('drive')
       expect((await api('/studio', await tok())).json).toMatchObject({ drive: { only: true }, ownPlan: null })
-      expectProblem(await call(`/v1/events/${g.eventId}/originals`, { method: 'PUT', token: owner, body: { in: 'frameline' } }), 402, 'storage_plan')
+      // Only Drive galleries: this one takes nothing from a computer, and can't become a storage gallery.
+      expect(g.photosFrom).toBe('drive')
+      expectProblem(await call(`/v1/events/${g.eventId}/originals`, { method: 'PUT', token: owner, body: { in: 'frameline' } }), 409, 'gallery_kind_fixed')
+      expectProblem(await call(`/v1/events/${g.eventId}/photos-from`, { method: 'PUT', token: owner, body: { from: 'computer' } }), 402, 'storage_plan')
+      expectProblem(await call('/v1/events', { token: owner, body: { name: 'Here', date: '2026-12-02', city: '', type: 'wedding', preset: 'private-family', photosFrom: 'computer' } }), 402, 'storage_plan')
+      expectProblem(await upload(guestAlbum.id), 409, 'drive_gallery')
+      expectProblem(await upload(made.json.id), 409, 'drive_gallery')
+      // One from before the split still uploads into the studio's own Drive.
+      await env.DB.prepare("UPDATE events SET photos_from = NULL, originals_in = 'drive' WHERE id = ?").bind(g.eventId).run()
       expectProblem(await upload(guestAlbum.id), 402, 'storage_plan')
       // Guests are not offered an upload either, whatever the event's own setting says.
       expect((await call(`/v1/public/events/${g.shortId}`)).json.settings.guestUploads).toBe(false)
@@ -434,6 +447,7 @@ describe("Studio AutoPilot's plan covers Drive imports", () => {
       const given = await api('/plan', await tok(), { plan: 'studio' })
       expect(given.json.ownPlan).toMatchObject({ plan: 'studio' })
       expect((await call('/v1/studio/usage', { token: owner })).json).toMatchObject({ storage: 'frameline', photosLimit: 100_000 })
+      await env.DB.prepare("UPDATE events SET originals_in = 'frameline' WHERE id = ?").bind(g.eventId).run()
       const here = await upload(made.json.id)
       expect(here.status).toBe(201)
       expect(here.json.mode).not.toBe('drive')

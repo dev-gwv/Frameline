@@ -145,7 +145,7 @@ export async function runDriveImport(env: Env, job: DriveImportJob, attempt = MA
     .from(schema.studios).where(eq(schema.studios.id, imp.studioId)).limit(1)
   // An import started under the studio's Studio AutoPilot plan counts photos kept against that plan, one each,
   // and never touches Frameline's own quota (services/sa-cover.ts).
-  const unit = imp.covered ? 1 : imp.quality === 'original' ? 2 : 1
+  const unit = imp.covered || ev.photosFrom === 'drive' ? 1 : imp.quality === 'original' ? 2 : 1
   const planRoom = !studio ? 0 : imp.covered ? studio.coverPhotos - await coveredUsed(db, imp.studioId) : studio.limit - studio.used
   let room = Math.min(planRoom, (ev.photoLimit - ev.photoCount) * unit)
 

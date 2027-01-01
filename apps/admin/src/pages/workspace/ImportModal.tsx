@@ -7,7 +7,8 @@ import { API_URL, errorMessage, useApi } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { GoogleDriveIcon, startDriveConnect } from '../../lib/drive'
 import { embedded, openOutside } from '../../lib/embed'
-import { useAction, useDrive, useDriveImports, useDriveOnly } from '../../lib/queries'
+import { useAction, useDrive, useDriveImports } from '../../lib/queries'
+import { useGalleryKind } from '../../lib/gallery-kind'
 import { pickFromDrive } from './drivePicker'
 import { DriveFirst, useDriveFirst } from './DriveFirst'
 import { photosLabel } from './lib'
@@ -33,7 +34,8 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
   const { user } = useAuth()
   const drive = useDrive(open)
   const imports = useDriveImports(event.id, open)
-  const driveOnly = useDriveOnly()
+  // A Drive gallery keeps full-size photos in Drive; so will an empty one nobody chose for (its first photos decide).
+  const light = useGalleryKind(event).light || (!event.photosFrom && event.photoCount === 0)
   // Their Studio AutoPilot plan has no galleries, or ended: said before anything is picked.
   const noPlan = useDriveFirst(open) === 'plan'
   const [tab, setTab] = useState<Tab>('new')
@@ -234,7 +236,7 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
           {picked.items.some((i) => i.folderPath) && picked.closedFolders.length === 0 && (
             <p className="text-[12.5px] text-ink-2">Fewer photos than you expected? Press Add more photos, open the folder and select them there.</p>
           )}
-          {!driveOnly && <RadioCardGroup<'web' | 'original'> label="Quality" columns={2} value={quality} onChange={setQuality} options={[
+          {!light && <RadioCardGroup<'web' | 'original'> label="Quality" columns={2} value={quality} onChange={setQuality} options={[
             { value: 'web', title: 'Standard', description: 'Counts as 1 photo each' },
             { value: 'original', title: 'Original files', description: 'Full quality. Counts as 2 photos each' },
           ]} />}
@@ -257,7 +259,7 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
               That’s {photosLabel(over)} more than this event can hold. Pick fewer, or add photos to the event first. <Link to="/plan" className="font-bold underline">See plans</Link>
             </p>
           )}
-          <p className="text-[12px] text-ink-3">Photos already in this event are skipped. {driveOnly ? 'Your full-size photos stay in Google Drive, so don’t delete them there: guests’ full-size downloads come from it.' : 'Imported photos count against your plan like uploads.'}</p>
+          <p className="text-[12px] text-ink-3">Photos already in this event are skipped. {light ? 'Your full-size photos stay in Google Drive, so don’t delete them there: guests’ full-size downloads come from it.' : 'Imported photos count against your plan like uploads.'}</p>
         </>
       )}
 
@@ -271,7 +273,7 @@ export function ImportModal({ open, onOpenChange, event, albums, initialTab, alb
           </div>
           <Meter value={j.done + j.skipped + j.failed} max={j.total || 1} className="my-2" label={`${j.done} of ${j.total} imported`} />
           <div className="text-[12.5px] text-ink-2 tnum">
-            {fmt.count(j.done)} of {fmt.count(j.total)}{driveOnly ? '' : j.quality === 'original' ? ' · Original files' : ' · Standard'}{j.albumsCreated ? ` · ${j.albumsCreated} new album${j.albumsCreated === 1 ? '' : 's'}` : ''}{j.skipped ? ` · ${fmt.count(j.skipped)} skipped` : ''}{j.failed ? ` · ${fmt.count(j.failed)} failed` : ''}
+            {fmt.count(j.done)} of {fmt.count(j.total)}{light ? '' : j.quality === 'original' ? ' · Original files' : ' · Standard'}{j.albumsCreated ? ` · ${j.albumsCreated} new album${j.albumsCreated === 1 ? '' : 's'}` : ''}{j.skipped ? ` · ${fmt.count(j.skipped)} skipped` : ''}{j.failed ? ` · ${fmt.count(j.failed)} failed` : ''}
           </div>
         </div>
       )))}

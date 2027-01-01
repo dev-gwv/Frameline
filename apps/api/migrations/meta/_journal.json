@@ -148,6 +148,13 @@
       "when": 1798360034469,
       "tag": "0020_people_face_sum",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1798787686377,
+      "tag": "0021_events_photos_from",
+      "breakpoints": true
     }
   ]
 }

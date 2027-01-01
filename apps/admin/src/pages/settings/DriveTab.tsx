@@ -93,7 +93,7 @@ export function DriveTab() {
   const inDrive = (events ?? []).filter((e) => e.originalsIn === 'drive' && !e.deletedAt)
   return (
     <div>
-      <SectionTitle title="Google Drive" description={driveOnly ? 'Your full-size photos stay in your own Google Drive. Guests see a sharp, fast copy.' : 'Import shoots from your Drive, and keep full-size photos in it instead of in Frameline.'} />
+      <SectionTitle title="Google Drive" description={driveOnly ? 'Your full-size photos stay in your own Google Drive. Guests see a sharp, fast copy.' : 'Make galleries from photos in your Drive. The full-size files stay there.'} />
       {drive.isLoading || !d ? <Skeleton className="h-48" /> : (
         <div className="flex flex-col gap-4">
           <Card className="flex flex-col gap-3">
@@ -121,9 +121,9 @@ export function DriveTab() {
           {d.connected && !revoked && (
             <Card className="flex flex-col">
               {!driveOnly && <SettingRow
-                icon={<FolderTree size={15} />} title="Keep new events’ originals in Google Drive"
-                description="New uploads go to Frameline → event → album in your Drive; Frameline keeps a 2048 px copy for the gallery. You can change it per event in its Settings."
-                control={<Toggle label="Keep new events’ originals in Google Drive" checked={d.defaultForNewEvents} disabled={!owner || setDefault.isPending} onCheckedChange={(v) => setDefault.mutate(v)} />}
+                icon={<FolderTree size={15} />} title="Start new events as Drive galleries"
+                description="Their photos come from your Drive and the full-size files stay there. You can still pick a storage gallery each time."
+                control={<Toggle label="Start new events as Drive galleries" checked={d.defaultForNewEvents} disabled={!owner || setDefault.isPending} onCheckedChange={(v) => setDefault.mutate(v)} />}
               />}
               {d.missingFiles > 0 ? (
                 <SettingRow icon={<AlertTriangle size={15} className="text-warn" />} title={`${fmt.count(d.missingFiles)} original${d.missingFiles === 1 ? ' is' : 's are'} missing from your Drive`}
@@ -132,7 +132,7 @@ export function DriveTab() {
                 <SettingRow icon={<CheckCircle2 size={15} className="text-ok" />} title="Originals are where they should be" description="Frameline checks a sample every day." />
               )}
               {server.driveImport && (
-                <SettingRow icon={<GoogleDriveIcon size={15} />} title="Import a shoot from Drive" description="Pick folders in your Drive; each one becomes an album in the event you choose."
+                <SettingRow icon={<GoogleDriveIcon size={15} />} title="Import a shoot from Drive" description="Pick folders in your Drive; each one becomes an album in the gallery you choose."
                   control={<Button size="sm" className="max-sm:h-10" onClick={() => navigate('/?upload=drive')}>Import</Button>} />
               )}
             </Card>
@@ -140,7 +140,7 @@ export function DriveTab() {
 
           {d.connected && !driveOnly && inDrive.length > 0 && (
             <Card padded={false}>
-              <h3 className="px-4 pb-1 pt-3.5 font-sans text-[14px] font-extrabold">Events keeping originals in Drive</h3>
+              <h3 className="px-4 pb-1 pt-3.5 font-sans text-[14px] font-extrabold">Galleries with full-size photos in Drive</h3>
               <ul className="divide-y divide-line">
                 {inDrive.map((e) => (
                   <li key={e.id}>
@@ -156,7 +156,7 @@ export function DriveTab() {
         </div>
       )}
       <ConfirmDialog open={confirmOff} onOpenChange={setConfirmOff} danger title="Disconnect Google Drive?" confirmLabel="Disconnect"
-        body={driveOnly ? 'Your photos stay in your Drive and galleries stay open, but guests’ full-size downloads become 2048 px and you can’t add photos until you connect again. Running imports stop.' : 'Files already in your Drive stay there. Events that kept originals in Drive go back to Frameline for new uploads, and guests get the 2048 px copy of photos whose original is in Drive until you connect again. Running imports stop.'}
+        body={driveOnly ? 'Your photos stay in your Drive and galleries stay open, but guests’ full-size downloads become 2048 px and you can’t add photos until you connect again. Running imports stop.' : 'Files already in your Drive stay there. Drive galleries stay open but take no new photos, older events that kept originals in Drive go back to Frameline for new uploads, and guests get the 2048 px copy of photos whose original is in Drive until you connect again. Running imports stop.'}
         onConfirm={() => { setConfirmOff(false); disconnect.mutate(undefined) }} />
     </div>
   )

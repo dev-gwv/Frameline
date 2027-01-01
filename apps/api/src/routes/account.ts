@@ -47,8 +47,8 @@ accountRoutes.openapi(createRoute({
   const st = await studioRow(db, m.studioId)
   const rows = await db.all<{ id: string; name: string; web: number; originals: number; guest: number }>(sql`
     SELECT e.id, e.name,
-      coalesce(sum(CASE WHEN a.kind != 'guest' AND p.quality = 'web' AND p.enhanced_from IS NULL AND p.copied_from IS NULL AND p.covered = 0 THEN 1 ELSE 0 END), 0) AS web,
-      coalesce(sum(CASE WHEN a.kind != 'guest' AND p.quality = 'original' AND p.copied_from IS NULL AND p.covered = 0 THEN 1 ELSE 0 END), 0) AS originals,
+      coalesce(sum(CASE WHEN a.kind != 'guest' AND (p.quality = 'web' OR e.photos_from = 'drive') AND p.enhanced_from IS NULL AND p.copied_from IS NULL AND p.covered = 0 THEN 1 ELSE 0 END), 0) AS web,
+      coalesce(sum(CASE WHEN a.kind != 'guest' AND p.quality = 'original' AND e.photos_from IS NOT 'drive' AND p.copied_from IS NULL AND p.covered = 0 THEN 1 ELSE 0 END), 0) AS originals,
       coalesce(sum(CASE WHEN a.kind = 'guest' THEN 1 ELSE 0 END), 0) AS guest
     FROM events e LEFT JOIN photos p ON p.event_id = e.id AND p.deleted_at IS NULL LEFT JOIN albums a ON a.id = p.album_id
     WHERE e.studio_id = ${m.studioId} AND e.deleted_at IS NULL GROUP BY e.id ORDER BY e.created_at DESC`)

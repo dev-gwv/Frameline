@@ -53,7 +53,7 @@ export async function addPhotos(env: Env, a: {
     source, quality: a.quality, createdAt: now, reviewStatus,
     storage: f.storage ?? 'r2', driveFileId: f.driveFileId ?? null, webCopy: f.webCopy ?? false, covered: !!a.covered,
   }))
-  const cost = source === 'guest' || a.covered ? 0 : rows.length * (a.quality === 'original' ? 2 : 1)
+  const cost = source === 'guest' || a.covered ? 0 : rows.length * (a.quality === 'original' && ev.photosFrom !== 'drive' ? 2 : 1)
   await db.batch([
     db.update(schema.studios).set({ photosUsed: sql`${schema.studios.photosUsed} + ${cost}` }).where(eq(schema.studios.id, a.studioId)),
     ...rows.map((r) => db.insert(p).values(r)),

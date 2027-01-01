@@ -5,7 +5,7 @@ import {
 import type {
   AbandonedCart, Asset, AssetKind, DownloadAllowance, DownloadEvent, PublicEventSummary, PublicWatermark, ShippingAddress,
   Album, Broadcast, Camera, CameraUpload, Enquiry, EventSettings, EventType, Film, Guest, GuestSession, ID, LedgerEntry,
-  NotificationPrefs, Order, OrderItemInput, PaymentMethod, Photo, PhotoEvent, Plan, PresetId, Price, PublicEvent, PublicStudio,
+  NotificationPrefs, Order, OrderItemInput, PaymentMethod, Photo, PhotoEvent, PhotosFrom, Plan, PresetId, Price, PublicEvent, PublicStudio,
   Purchase, SmartQR, StoreSettings, StoreSettingsPatch, Studio, StudioProfile, TeamMember, Ticket, Usage, UsageBreakdown,
   UsageReport, WatermarkSettings, Website, ZipRequest, WalletBalance, NeedsYouItem,
   AccessRequest, EventHost, EventStats, HandleCheck, NotifyRequest, PayoutCheck, ReviewStatus, StatsTotals, StudioStats,
@@ -45,6 +45,8 @@ export interface NewEventInput {
   guestUploadLimit: number
   /** Where full-size files go; unset follows Settings → Google Drive's default. */
   originalsIn?: 'frameline' | 'drive'
+  /** The kind of gallery; wins over originalsIn. */
+  photosFrom?: PhotosFrom
 }
 
 export interface UploadFile { filename: string; size: number; url?: string; width?: number; height?: number }
@@ -412,6 +414,8 @@ export interface FramelineApi {
   cancelDriveImport(id: ID): Promise<DriveImport>
   /** Where the event keeps new full-size files: Frameline's storage or the studio's Drive (needs Drive connected). */
   setOriginalsIn(eventId: ID, where: 'frameline' | 'drive'): Promise<PhotoEvent>
+  /** Changes the kind of an empty gallery; 409 gallery_not_empty once it has photos. */
+  setPhotosFrom(eventId: ID, from: PhotosFrom): Promise<PhotoEvent>
 }
 
 /** What the sample API's stand-in for the Google Picker offers (no Google account needed). */
@@ -975,7 +979,8 @@ export function createMockApi(persist?: Persistence, opts: { latency?: number } 
         settings: defaultSettings({ ...PRESETS[input.preset].settings, guestUploadLimit: input.guestUploadLimit, pin: String(1000 + (t % 9000)) }),
         hosts: input.host?.email ? [normHost({ id: uid('h'), name: input.host.email.split('@')[0], email: input.host.email, phone: input.host.phone, role: 'client' })] : [],
         highlights: true, plan: 'subscription',
-        ...(sampleDrive.connected && (input.originalsIn ? input.originalsIn === 'drive' : sampleDrive.defaultForNewEvents) ? { originalsIn: 'drive' as const } : {}),
+        ...(input.photosFrom ? { photosFrom: input.photosFrom, originalsIn: input.photosFrom === 'drive' ? 'drive' as const : 'frameline' as const }
+          : sampleDrive.connected && (input.originalsIn ? input.originalsIn === 'drive' : sampleDrive.defaultForNewEvents) ? { originalsIn: 'drive' as const, photosFrom: 'drive' as const } : {}),
       }
       s().events.unshift(event)
       s().albums.push({ id: `${id}_guest`, eventId: id, name: 'Guest uploads', order: 99, photoCount: 0, kind: 'guest' })
@@ -1144,6 +1149,7 @@ export function createMockApi(persist?: Persistence, opts: { latency?: number } 
       const ev = findEvent(eventId)
       const start = albumPhotos(album).reduce((m, p) => Math.max(m, p.index), 0)
       const source = opts.source ?? (album.kind === 'guest' ? 'guest' : 'web')
+      if (ev.photosFrom === 'drive' && source !== 'drive') fail(409, 'drive_gallery', 'Its photos come from Google Drive only.')
       const review = source === 'guest' && ev.settings.reviewGuestUploads
       const created: Photo[] = files.map((f, i) => ({
         id: uid(`${albumId}_up`), eventId, albumId, filename: f.filename, index: start + i + 1,
@@ -1154,13 +1160,13 @@ export function createMockApi(persist?: Persistence, opts: { latency?: number } 
         ...(review ? { reviewStatus: 'pending' as const } : source === 'guest' ? { reviewStatus: 'approved' as const } : {}),
         quality: opts.quality === 'original' ? 'original' : 'web', views: 0, rotation: 0,
         // Pretend Drive: imported files keep their Drive id; the studio's own uploads to a Drive event live there.
-        ...(source === 'drive' ? { driveFileId: `sample-${(hash(f.filename) >>> 0).toString(36)}` }
+        ...(source === 'drive' ? { driveFileId: `sample-${(hash(f.filename) >>> 0).toString(36)}`, ...(ev.photosFrom === 'drive' ? { originalInDrive: true } : {}) }
           : source !== 'guest' && ev.originalsIn === 'drive' ? { driveFileId: `sample-${(hash(f.filename + i) >>> 0).toString(36)}`, originalInDrive: true } : {}),
       }))
       state.added.push(...created)
       if (ev.status === 'draft') ev.status = 'uploading'
       if (source === 'guest') s().usage.guestReserved = Math.max(0, s().usage.guestReserved)
-      else s().usage.photosUsed += created.length * (opts.quality === 'original' ? 2 : 1)
+      else s().usage.photosUsed += created.length * (opts.quality === 'original' && ev.photosFrom !== 'drive' ? 2 : 1)
       invalidate()
       recount(eventId)
       emit('photos', 'albums', 'events', 'usage')
@@ -2123,7 +2129,7 @@ export function createMockApi(persist?: Persistence, opts: { latency?: number } 
     async disconnectDrive() {
       await wait(latency / 2)
       sampleDrive.connected = false
-      for (const e of s().events) if (e.originalsIn === 'drive') e.originalsIn = 'frameline'
+      for (const e of s().events) if (e.originalsIn === 'drive' && !e.photosFrom) e.originalsIn = 'frameline'
       for (const imp of sampleImports) if (imp.status === 'running') { imp.status = 'cancelled'; imp.finishedAt = new Date().toISOString() }
       emit('studio', 'events', 'misc')
     },
@@ -2156,13 +2162,14 @@ export function createMockApi(persist?: Persistence, opts: { latency?: number } 
       await wait(latency)
       needDrive()
       const ev = findEvent(eventId)
+      if (ev.photosFrom === 'computer') fail(409, 'storage_gallery', 'Its photos are uploaded from a computer. Make a Drive gallery to import from Google Drive.')
       const albums = s().albums.filter((a) => a.eventId === ev.id && a.kind === 'album' && !a.deletedAt)
       const byName = new Map(albums.map((a) => [a.name.toLowerCase(), a.id]))
       const unique = [...new Map(input.items.map((i) => [i.fileId, i])).values()]
       const have = new Set(sampleImported[ev.id] ?? [])
       const wanted = unique.filter((i) => !have.has(i.fileId) && DRIVE_IMPORTABLE.test(i.mimeType))
       const u = s().usage
-      const cost = wanted.length * (input.quality === 'original' ? 2 : 1)
+      const cost = wanted.length * (input.quality === 'original' && ev.photosFrom !== 'drive' ? 2 : 1)
       if (cost && u.photosUsed + cost > u.photosLimit) fail(402, 'quota_exceeded', `This import needs room for ${cost} photos but your plan has ${Math.max(0, u.photosLimit - u.photosUsed)} left.`)
       let created = 0
       for (const name of new Set(wanted.filter((i) => i.albumName).map((i) => i.albumName!))) {
@@ -2211,6 +2218,16 @@ export function createMockApi(persist?: Persistence, opts: { latency?: number } 
       if (imp!.status === 'running') { imp!.status = 'cancelled'; imp!.skipped = imp!.total - imp!.done - imp!.failed; imp!.finishedAt = new Date().toISOString() }
       emit('misc')
       return clone(imp!)
+    },
+    async setPhotosFrom(eventId, from) {
+      await wait(latency / 2)
+      const e = findEvent(eventId)
+      if (e.photoCount) fail(409, 'gallery_not_empty', 'The kind of gallery can be changed only while it is empty. Make a new gallery instead.')
+      e.photosFrom = from
+      e.originalsIn = from === 'drive' ? 'drive' : 'frameline'
+      save()
+      emit('events')
+      return clone(e)
     },
     async setOriginalsIn(eventId, where) {
       await wait(latency / 2)

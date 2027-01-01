@@ -55,6 +55,9 @@ export function UploadsPanel({ event, photos, loading, query, onOpenSettings }: 
     if (driveOnly && !photos.length) {
       return <Card><EmptyState icon={<ImageIcon size={22} />} title="Guest uploads come with a Frameline plan" body="Photos guests add are stored with us, not in your Google Drive." action={<Button onClick={() => talk('a Frameline plan with guest uploads')}>WhatsApp us</Button>} /></Card>
     }
+    if (event.photosFrom === 'drive' && !photos.length) {
+      return <Card><EmptyState icon={<ImageIcon size={22} />} title="No guest uploads in a Drive gallery" body="Its photos come from your Google Drive only. Make a storage gallery when you want guests to add their own." /></Card>
+    }
     if (!s.guestUploads && !photos.length) {
       return <Card><EmptyState icon={<ImageIcon size={22} />} title="Guest uploads are off" body="Turn them on and guests can add their own photos from the party. You check them here first." action={<Button icon={<Settings2 size={14} />} onClick={onOpenSettings}>Turn on in Settings</Button>} /></Card>
     }

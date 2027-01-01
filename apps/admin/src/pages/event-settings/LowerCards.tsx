@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Copy, Droplet, ExternalLink, FolderOpen, HardDrive, MoreHorizontal, Palette, Plus, ShoppingBag, Tag, Trash2, Upload, UserCog } from 'lucide-react'
-import { fmt, type EventHost, type HostAccess } from '@frameline/shared'
+import { fmt, type EventHost, type HostAccess, type PhotosFrom } from '@frameline/shared'
 import { Avatar, Button, Chip, ConfirmDialog, Meter, Modal, SettingRow, Skeleton, Toggle, Menu, useToast } from '@frameline/ui'
 import { errorMessage, useApi, useServerFeatures } from '../../lib/api'
 import { GoogleDriveIcon, driveFolderUrl } from '../../lib/drive'
 import { useDrive, useDriveOnly, usePrices, useStoreSettings } from '../../lib/queries'
+import { useGalleryKind } from '../../lib/gallery-kind'
 import { galleryUrl, useModalParam } from '../../lib/url'
 import { PriceRows, pricesValid } from '../sell/Prices'
 import { AddHostModal } from './HostModal'
@@ -224,12 +225,13 @@ export function TurnOffCard({ event, set }: CardProps) {
   )
 }
 
-/** Where this event's full-size files go: Frameline, or the studio's Google Drive (server has Drive set up). */
+/** The kind of gallery, or for an event from before the split where its full-size files go (server has Drive set up). */
 export function StorageCard({ event }: CardProps) {
   const api = useApi()
   const navigate = useNavigate()
   const toast = useToast()
   const { drive: available, driveImport } = useServerFeatures()
+  const kind = useGalleryKind(event)
   const m = useModalParam()
   const drive = useDrive(available)
   const driveOnly = useDriveOnly()
@@ -241,6 +243,30 @@ export function StorageCard({ event }: CardProps) {
   const set = async (v: boolean) => {
     setSaving(true)
     try { await api.setOriginalsIn(event.id, v ? 'drive' : 'frameline') } catch (e) { toast.error('Couldn’t change it', errorMessage(e)) } finally { setSaving(false) }
+  }
+  const change = async (to: PhotosFrom) => {
+    setSaving(true)
+    try { await api.setPhotosFrom(event.id, to) } catch (e) { toast.error('Couldn’t change it', errorMessage(e)) } finally { setSaving(false) }
+  }
+  if (event.photosFrom) {
+    const isDrive = event.photosFrom === 'drive'
+    return (
+      <SettingsCard id="storage" title="Where photos come from">
+        <SettingRow icon={isDrive ? <GoogleDriveIcon size={15} /> : <HardDrive size={15} />} title={isDrive ? 'Drive gallery' : 'Storage gallery'}
+          description={<>{isDrive ? 'Photos are imported from Google Drive. Full-size photos stay there, so don’t delete them: guests’ full-size downloads come from it.' : 'Photos are uploaded from a computer, and we keep the full-size files.'}{event.photoCount === 0 && !driveOnly ? ' You can change this while the gallery is empty.' : ''}</>}
+          control={event.photoCount === 0 && (isDrive ? !driveOnly : driveImport)
+            ? <Button size="sm" className="max-sm:h-10" loading={saving} onClick={() => void change(isDrive ? 'computer' : 'drive')}>{isDrive ? 'Use storage instead' : 'Use Drive instead'}</Button> : undefined} />
+        {isDrive && !ready && d && (
+          <SettingRow icon={<HardDrive size={15} />} title={d.status === 'revoked' ? 'Google Drive needs reconnecting' : 'Google Drive isn’t connected'}
+            description="Until then no photos can come in, and guests get the 2048 px copy."
+            control={<Button size="sm" className="max-sm:h-10" onClick={() => navigate('/settings/drive')}>{d.status === 'revoked' ? 'Reconnect' : 'Connect'}</Button>} />
+        )}
+        {isDrive && kind.drive && ready && (
+          <SettingRow icon={<GoogleDriveIcon size={15} />} title="Import from Google Drive" description="Each folder becomes an album."
+            control={<Button size="sm" className="max-sm:h-10" onClick={() => m.open('import')}>Import</Button>} />
+        )}
+      </SettingsCard>
+    )
   }
   return (
     <SettingsCard id="storage" title="Google Drive">

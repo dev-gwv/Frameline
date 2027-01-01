@@ -3,6 +3,7 @@ import { fmt, type PhotoEvent } from '@frameline/shared'
 import { Button, Meter, Modal } from '@frameline/ui'
 import { useApi, useServerFeatures } from '../../lib/api'
 import { useAction, useAlbums, useEventStats, usePeople } from '../../lib/queries'
+import { useGalleryKind } from '../../lib/gallery-kind'
 import { useModalParam } from '../../lib/url'
 import { FilmsModal } from './FilmsModal'
 import { ImportModal } from './ImportModal'
@@ -19,15 +20,19 @@ export function EventModals({ event }: { event: PhotoEvent }) {
   const is = (name: string) => m.modal === name
   const albumId = m.params.get('album') ?? undefined
   // Face finding needs the image processor: no modal while the AI features are off, even from an old link.
-  const { ai, driveImport } = useServerFeatures()
+  const { ai } = useServerFeatures()
+  // A link to the wrong one (the phone's Upload tab, Studio AutoPilot's import link) opens the one this gallery has.
+  const kind = useGalleryKind(event)
+  const upload = (is('upload') && (kind.upload || !kind.drive)) || (is('import') && !kind.drive && kind.upload)
+  const importing = (is('import') && (kind.drive || !kind.upload)) || (is('upload') && !kind.upload && kind.drive)
 
   return (
     <>
       <ShareModal open={is('share')} onOpenChange={(v) => !v && m.close()} event={event} albums={albums}
         tab={parseShareTab(m.params.get('tab'))} onTab={(t) => m.set({ tab: t }, true)} />
-      <UploadModal open={is('upload')} onOpenChange={(v) => !v && m.close()} event={event} albums={albums} albumId={albumId}
-        onDrive={driveImport ? () => m.open('import') : undefined} />
-      <ImportModal open={is('import')} onOpenChange={(v) => !v && m.close()} event={event} albums={albums}
+      <UploadModal open={upload} onOpenChange={(v) => !v && m.close()} event={event} albums={albums} albumId={albumId}
+        onDrive={kind.drive ? () => m.open('import') : undefined} />
+      <ImportModal open={importing} onOpenChange={(v) => !v && m.close()} event={event} albums={albums}
         initialTab={m.params.get('tab')} albumId={albumId} />
       <FilmsModal eventId={event.id} open={is('films')} onOpenChange={(v) => !v && m.close()} />
       <FacesModal event={event} open={ai && is('faces')} onOpenChange={(v) => !v && m.close()} />

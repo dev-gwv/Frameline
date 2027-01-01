@@ -4,8 +4,9 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { CalendarDays, Plus, RefreshCcw, Search, Share2, Upload, UserPlus, Users, Zap } from 'lucide-react'
 import { fmt, NEEDS_YOU_EXPIRY_DAYS, type PhotoEvent } from '@frameline/shared'
 import { cn } from '@frameline/ui'
-import { ALL_PAGES, forRole, withDrive, withSelling } from './nav'
-import { useEvents } from '../lib/queries'
+import { ALL_PAGES, forGalleries, forRole, withDrive, withSelling } from './nav'
+import { useDriveOnly, useEvents } from '../lib/queries'
+import { kindOf } from '../lib/gallery-kind'
 import { useServerFeatures } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { GoogleDriveIcon } from '../lib/drive'
@@ -30,6 +31,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const events = useEvents().data
   const { payments, drive, driveImport } = useServerFeatures()
   const role = useAuth().user?.role
+  const driveOnly = useDriveOnly()
   const [q, setQ] = useState('')
   const [active, setActive] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
@@ -45,22 +47,23 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     }))
     const actions: Cmd[] = [
       { id: 'new-event', group: 'Actions', label: 'New event', icon: <Plus size={16} />, to: '/events?new=1', keywords: 'create add gallery' },
-      { id: 'upload', group: 'Actions', label: 'Upload photos', sub: 'Choose the event next', icon: <Upload size={16} />, to: '/?upload=1', keywords: 'add photos' },
+      ...(driveImport ? [{ id: 'new-drive', group: 'Actions' as const, label: 'New Drive gallery', icon: <GoogleDriveIcon size={16} />, to: '/events?new=1&kind=drive', keywords: 'create add gallery google drive' }] : []),
+      ...(driveOnly ? [] : [{ id: 'upload', group: 'Actions' as const, label: 'Upload photos', sub: 'Choose the event next', icon: <Upload size={16} />, to: '/?upload=1', keywords: 'add photos' }]),
       ...(driveImport ? [{ id: 'drive-import', group: 'Actions' as const, label: 'Import from Google Drive', sub: 'Choose the event next', icon: <GoogleDriveIcon size={16} />, to: '/?upload=drive', keywords: 'drive google folder add photos gdrive' }] : []),
       ...expiring.map((e): Cmd => ({ id: `renew-${e.id}`, group: 'Actions', label: `Renew ${e.name}`, sub: statusWord(e, days(e)), icon: <Zap size={16} />, to: `/plan?renew=${e.id}`, keywords: `renew extend expire ${e.shortId}` })),
       ...(role === 'owner' ? [{ id: 'invite', group: 'Actions' as const, label: 'Invite someone to your team', icon: <UserPlus size={16} />, to: '/settings/team?invite=1', keywords: 'team member add editor uploader second shooter' }] : []),
     ]
-    const pages: Cmd[] = forRole(withDrive(withSelling(ALL_PAGES, payments), drive), role).map((p) => ({ id: `page-${p.to}`, group: 'Pages', label: p.label, sub: p.description, icon: <p.icon size={16} />, to: p.to, keywords: p.keywords ?? '' }))
+    const pages: Cmd[] = forRole(forGalleries(withDrive(withSelling(ALL_PAGES, payments), drive), driveOnly), role).map((p) => ({ id: `page-${p.to}`, group: 'Pages', label: p.label, sub: p.description, icon: <p.icon size={16} />, to: p.to, keywords: p.keywords ?? '' }))
     // Actions for one event, offered when the query matches it.
     const perEvent = (e: PhotoEvent): Cmd[] => [
       ...(expiring.includes(e) ? [] : e.status !== 'archived' && days(e) <= 60 ? [{ id: `renew-${e.id}`, group: 'Actions' as const, label: `Renew ${e.name}`, icon: <RefreshCcw size={16} />, to: `/plan?renew=${e.id}`, keywords: '' }] : []),
       { id: `share-${e.id}`, group: 'Actions', label: `Share ${e.name}`, icon: <Share2 size={16} />, to: `/events/${e.id}?modal=share`, keywords: '' },
-      { id: `up-${e.id}`, group: 'Actions', label: `Upload to ${e.name}`, icon: <Upload size={16} />, to: `/events/${e.id}?modal=upload`, keywords: '' },
-      ...(driveImport ? [{ id: `drive-${e.id}`, group: 'Actions' as const, label: `Import from Google Drive to ${e.name}`, icon: <GoogleDriveIcon size={16} />, to: `/events/${e.id}?modal=import`, keywords: '' }] : []),
+      ...(kindOf(e, driveOnly, driveImport).upload ? [{ id: `up-${e.id}`, group: 'Actions' as const, label: `Upload to ${e.name}`, icon: <Upload size={16} />, to: `/events/${e.id}?modal=upload`, keywords: '' }] : []),
+      ...(kindOf(e, driveOnly, driveImport).drive ? [{ id: `drive-${e.id}`, group: 'Actions' as const, label: `Import from Google Drive to ${e.name}`, icon: <GoogleDriveIcon size={16} />, to: `/events/${e.id}?modal=import`, keywords: '' }] : []),
       { id: `guests-${e.id}`, group: 'Actions', label: `Guests of ${e.name}`, icon: <Users size={16} />, to: `/events/${e.id}/guests`, keywords: '' },
     ]
     return { base: { eventCmds, actions, pages, list }, perEvent }
-  }, [events, payments, drive, driveImport])
+  }, [events, payments, drive, driveImport, driveOnly, role])
 
   const results = useMemo(() => {
     const t = q.trim().toLowerCase()

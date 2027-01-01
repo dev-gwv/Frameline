@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ChevronDown, Info, Mail, Phone } from 'lucide-react'
-import { EVENT_TYPES, fmt, type EventType } from '@frameline/shared'
-import { Button, Field, Input, Modal, Select, Toggle, cn } from '@frameline/ui'
+import { EVENT_TYPES, fmt, type EventType, type PhotosFrom } from '@frameline/shared'
+import { Button, Field, Input, Modal, RadioCardGroup, Select, cn } from '@frameline/ui'
 import { useApi, useServerFeatures } from '../../lib/api'
 import { GoogleDriveIcon } from '../../lib/drive'
 import { useAction, useDrive, useUsage } from '../../lib/queries'
@@ -27,7 +27,7 @@ function validate(f: Form) {
 
 /**
  * New event (a modal, never a drawer). Opens on any page with `?new=1` (/events?new=1 from search,
- * Home's New event button). Creates the event and goes straight to it.
+ * Home's New event button); `&kind=drive` starts as a Drive gallery. Creates the event and goes straight to it.
  */
 export function NewEventModal() {
   const api = useApi()
@@ -42,12 +42,15 @@ export function NewEventModal() {
   const [f, setF] = useState<Form>(initial)
   const [touched, setTouched] = useState(false)
   const [more, setMore] = useState(false)
-  // Where full-size files go: starts at the studio's default (Settings → Google Drive).
-  const [inDrive, setInDrive] = useState(false)
+  // The kind of gallery, which never mixes: starts at the page it was opened from, else the studio's default (Settings → Google Drive).
+  const [from, setFrom] = useState<PhotosFrom>('computer')
+  const choosable = server.driveImport && !driveOnly
+  const isDrive = driveOnly || (choosable && from === 'drive')
   useEffect(() => { if (open) { setF(initial()); setTouched(false); setMore(false) } }, [open])
-  useEffect(() => { if (open) setInDrive(driveReady && !!drive?.defaultForNewEvents) }, [open, driveReady, drive?.defaultForNewEvents])
+  const asked = params.get('kind')
+  useEffect(() => { if (open) setFrom(asked === 'drive' || (driveReady && !!drive?.defaultForNewEvents) ? 'drive' : 'computer') }, [open, asked, driveReady, drive?.defaultForNewEvents])
 
-  const close = () => setParams({ new: undefined })
+  const close = () => setParams({ new: undefined, kind: undefined })
   const errors = validate(f)
   const show = <K extends keyof typeof errors>(k: K) => (touched ? errors[k] : undefined)
   const patch = (p: Partial<Form>) => setF((s) => ({ ...s, ...p }))
@@ -56,7 +59,7 @@ export function NewEventModal() {
     name: f.name.trim(), date: f.date, city: f.city.trim(), type: f.typeTouched ? f.type : guessType(f.name, f.preset), preset: f.preset,
     host: f.hostEmail.trim() ? { email: f.hostEmail.trim(), phone: f.hostPhone.trim() || undefined } : undefined,
     guestUploadLimit: Number(f.guestLimit),
-    ...(driveReady && !driveOnly ? { originalsIn: inDrive ? 'drive' as const : 'frameline' as const } : {}),
+    ...(isDrive ? { photosFrom: 'drive' as const } : choosable ? { photosFrom: 'computer' as const } : {}),
   }), {
     success: (ev) => `${ev.name} created`,
     onSuccess: (ev) => navigate(`/events/${ev.id}`),
@@ -74,17 +77,23 @@ export function NewEventModal() {
   const moreError = !!(show('hostEmail') || show('hostPhone') || show('guestLimit'))
 
   return (
-    <Modal open={open} onOpenChange={(v) => !v && close()} title="New event" description="You can change everything later." width={520}
+    <Modal open={open} onOpenChange={(v) => !v && close()} title={isDrive ? 'New Drive gallery' : 'New event'} description={choosable ? 'You can change everything later except where photos come from.' : 'You can change everything later.'} width={520}
       footer={<>
         <Button variant="ghost" onClick={close}>Cancel</Button>
-        <Button variant="primary" type="submit" form="new-event" loading={create.isPending}>Create event</Button>
+        <Button variant="primary" type="submit" form="new-event" loading={create.isPending}>{isDrive ? 'Create Drive gallery' : 'Create event'}</Button>
       </>}>
       <form id="new-event" onSubmit={submit} noValidate className="flex flex-col gap-3.5">
+        {choosable && (
+          <RadioCardGroup<PhotosFrom> label="Where photos come from" columns={2} value={from} onChange={setFrom} options={[
+            { value: 'computer', title: 'Storage gallery', description: 'Upload from your computer. We keep the full-size photos.' },
+            { value: 'drive', title: 'Drive gallery', description: 'Import from Google Drive. Full-size photos stay in your Drive.' },
+          ]} />
+        )}
         <EventBasics value={f} onChange={patch} autoFocus errors={{ name: show('name'), date: show('date'), city: show('city') }} />
 
         <button type="button" aria-expanded={more} onClick={() => setMore((v) => !v)}
           className={cn('flex w-fit items-center gap-1 text-left text-[13px] font-bold hover:underline', moreError ? 'text-bad' : 'text-accent-text')}>
-          More options: event type, client’s contact{driveOnly ? '' : ', guest uploads'}
+          More options: event type, client’s contact{isDrive ? '' : ', guest uploads'}
           <ChevronDown size={14} className={cn('shrink-0 transition', more && 'rotate-180')} aria-hidden />
         </button>
         {more && (
@@ -101,28 +110,18 @@ export function NewEventModal() {
                 <Input className="sm:w-[170px]" type="tel" aria-label="Client’s mobile" icon={<Phone size={13} />} placeholder="+91 99870 22113" value={f.hostPhone} onChange={(e) => patch({ hostPhone: e.target.value })} />
               </div>
             </Field>
-            {!driveOnly && <Field label="Guest uploads: up to" htmlFor="ne-limit" error={show('guestLimit')} hint="Photos guests can add. 0 turns guest uploads off.">
+            {!isDrive && <Field label="Guest uploads: up to" htmlFor="ne-limit" error={show('guestLimit')} hint="Photos guests can add. 0 turns guest uploads off.">
               <Input id="ne-limit" type="number" inputMode="numeric" min={0} max={5000} className="w-[160px]" suffix={<span className="text-[12px] text-ink-3">photos</span>}
                 value={f.guestLimit} onChange={(e) => patch({ guestLimit: e.target.value })} />
             </Field>}
           </div>
         )}
 
-        {driveOnly && (
-          <p className="flex items-start gap-2 text-[12.5px] text-ink-2"><GoogleDriveIcon size={16} className="mt-0.5 shrink-0" />{driveReady ? `Full-size photos stay in ${drive!.email}’s Google Drive. Guests see a sharp, fast copy.` : 'Full-size photos stay in your Google Drive. You connect it when you add the first photos.'}</p>
-        )}
-        {driveReady && !driveOnly && (
-          <label className="flex items-center gap-3 rounded-[10px] border border-line px-3.5 py-2.5">
-            <GoogleDriveIcon size={18} className="shrink-0" />
-            <span className="min-w-0 flex-1">
-              <b className="block text-[13.5px]">Keep full-size photos in Google Drive</b>
-              <span className="text-[12.5px] text-ink-2">{inDrive ? `In ${drive!.email}’s Drive, under Frameline → this event. Frameline keeps a 2048 px copy for the gallery.` : 'Off: Frameline keeps the full-size files.'}</span>
-            </span>
-            <Toggle label="Keep full-size photos in Google Drive" checked={inDrive} onCheckedChange={setInDrive} />
-          </label>
+        {isDrive && (
+          <p className="flex items-start gap-2 text-[12.5px] text-ink-2"><GoogleDriveIcon size={16} className="mt-0.5 shrink-0" />{driveReady ? `Photos come from ${drive!.email}’s Google Drive. Guests see a sharp, fast copy.` : 'You connect your Google Drive when you add the first photos.'}</p>
         )}
 
-        {left === null || driveOnly ? null : left > 0 ? (
+        {left === null || driveOnly || (isDrive && usage?.saCover?.active) ? null : left > 0 ? (
           <p className="flex items-center gap-1.5 text-[12.5px] text-ink-3"><Info size={13} aria-hidden />Uses your plan: <span className="tnum">{fmt.count(left)}</span> photos left.</p>
         ) : (
           <div className="flex flex-wrap items-center gap-2 rounded-[10px] bg-warn-soft px-3.5 py-2.5 text-[13px]">

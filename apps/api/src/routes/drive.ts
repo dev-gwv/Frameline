@@ -1,5 +1,5 @@
 import { createRoute, z } from '@hono/zod-openapi'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, isNull } from 'drizzle-orm'
 import type { Context } from 'hono'
 import type { DriveStatus } from '@frameline/shared'
 import type { AppEnv } from '../env'
@@ -21,6 +21,7 @@ import { importOut } from '../services/drive-import'
 import { MAX_IMPORT_ITEMS, expandPicked, pickerConfig, startImport, stopImport } from '../services/drive-actions'
 import { eventForMember } from '../services/events'
 import { driveOnly, needsStoragePlan } from '../services/storage-plan'
+import { changeKind } from '../services/gallery-kind'
 import { emit } from '../services/realtime'
 
 /**
@@ -148,7 +149,7 @@ driveRoutes.openapi(createRoute({
     await db.update(schema.events).set({ driveFolderId: null }).where(eq(schema.events.studioId, stored.studioId)).run()
     await db.update(schema.albums).set({ driveFolderId: null }).where(eq(schema.albums.studioId, stored.studioId)).run()
   }
-  if (await driveOnly(c.env, db, stored.studioId)) await db.update(schema.events).set({ originalsIn: 'drive' }).where(eq(schema.events.studioId, stored.studioId)).run()
+  if (await driveOnly(c.env, db, stored.studioId)) await db.update(schema.events).set({ originalsIn: 'drive' }).where(and(eq(schema.events.studioId, stored.studioId), isNull(schema.events.photosFrom))).run()
   await c.env.KV.put(`drive:at:${stored.studioId}`, JSON.stringify({ token: tokens.access_token, expiresAt: new Date(Date.now() + (tokens.expires_in ?? 3600) * 1000).toISOString() }), { expirationTtl: Math.max(60, (tokens.expires_in ?? 3600) - 300) })
   audit(c, 'drive.connect', { type: 'studio', id: stored.studioId }, { email: info.email }, stored.userId)
   emit(c, stored.studioId, 'studio')
@@ -181,7 +182,7 @@ driveRoutes.openapi(createRoute({
     const db = getDb(c.env.DB)
     await db.delete(schema.driveConnections).where(eq(schema.driveConnections.studioId, m.studioId)).run()
     // A studio without storage here has nowhere else to send new uploads: its events wait for Drive again.
-    if (!(await driveOnly(c.env, db, m.studioId))) await db.update(schema.events).set({ originalsIn: 'frameline' }).where(eq(schema.events.studioId, m.studioId)).run()
+    if (!(await driveOnly(c.env, db, m.studioId))) await db.update(schema.events).set({ originalsIn: 'frameline' }).where(and(eq(schema.events.studioId, m.studioId), isNull(schema.events.photosFrom))).run()
     await db.update(schema.driveImports).set({ status: 'cancelled', finishedAt: nowIso() }).where(and(eq(schema.driveImports.studioId, m.studioId), eq(schema.driveImports.status, 'running'))).run()
     audit(c, 'drive.disconnect', { type: 'studio', id: m.studioId })
     emit(c, m.studioId, 'studio', 'events', 'misc')
@@ -275,6 +276,7 @@ driveRoutes.openapi(createRoute({
   const db = getDb(c.env.DB)
   const ev = await eventForMember(db, m, c.req.valid('param').id)
   const where = c.req.valid('json').in
+  if (ev.photosFrom) throw new AppError(409, 'gallery_kind_fixed', 'Set by the kind of gallery', ev.photosFrom === 'drive' ? 'A Drive gallery’s full-size photos always stay in Google Drive.' : 'A storage gallery’s full-size photos are always kept by Frameline.')
   if (where === 'drive') await requireConnection(c.env, m.studioId)
   else if (await driveOnly(c.env, db, m.studioId)) throw needsStoragePlan('Keeping full-size photos with Frameline comes with a Frameline plan.')
   await db.update(schema.events).set({ originalsIn: where }).where(eq(schema.events.id, ev.id)).run()
@@ -284,3 +286,19 @@ driveRoutes.openapi(createRoute({
   return c.json(eventOut(row), 200)
 })
 
+driveRoutes.openapi(createRoute({
+  method: 'put', path: '/events/{id}/photos-from', tags: ['Google Drive'], summary: 'Change the kind of an empty gallery (editors)',
+  description: '`drive`: photos come from Google Drive only. `computer`: they are uploaded only. 409 `gallery_not_empty` once it has photos.',
+  security, middleware: [requireStudio('editor', 'change event settings')] as const,
+  request: { params: IdParam, body: body(z.object({ from: z.enum(['drive', 'computer']) }).strict()) },
+  responses: { 200: json(PhotoEvent), ...problems(401, 402, 403, 404, 409, 422) },
+}), async (c) => {
+  const m = membershipOf(c)
+  const db = getDb(c.env.DB)
+  const ev = await eventForMember(db, m, c.req.valid('param').id)
+  const { from } = c.req.valid('json')
+  await changeKind(c.env, db, ev, from)
+  audit(c, 'event.photos_from', { type: 'event', id: ev.id }, { from })
+  emit(c, m.studioId, 'events')
+  return c.json(eventOut(ev), 200)
+})

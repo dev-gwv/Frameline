@@ -10,6 +10,7 @@ import { mapFew } from '../lib/in-parts'
 import { audit } from './audit'
 import { FOLDER_MIME, DriveFileMissing, accessToken, assertDriveConfigured, drivePickerOn, getFile, listChildren, requireConnection, type DriveFile } from './drive'
 import { importOut, notImportable, queueImport } from './drive-import'
+import { kindFor, saveKind } from './gallery-kind'
 import { emit } from './realtime'
 import { assertCovered, coverOf } from './sa-cover'
 import { driveOnly, withoutStoragePlan } from './storage-plan'
@@ -104,11 +105,15 @@ export async function startImport(c: Context<AppEnv>, ev: EventRow, userId: stri
   }
   const wanted = unique.filter((i) => !have.has(i.fileId) && !notImportable({ mimeType: i.mimeType, size: i.size }))
   const [studio] = await db.select().from(schema.studios).where(eq(schema.studios.id, studioId)).limit(1)
-  const cost = wanted.length * (input.quality === 'original' ? 2 : 1)
+  // A storage gallery refuses; an undecided one becomes a Drive gallery, saved once the import really starts.
+  const kind = await kindFor(c.env, db, ev, 'drive')
+  const isDrive = (kind ?? ev).photosFrom === 'drive'
+  // A Drive gallery keeps only the light copy here, so each photo counts once.
+  const cost = wanted.length * (input.quality === 'original' && !isDrive ? 2 : 1)
   // Photos whose original stays in the studio's Drive count against its Studio AutoPilot plan (photos kept), never
   // against Frameline's own quota. A studio with a Frameline plan of its own keeps the copy here, on that plan.
   const covered = await driveOnly(c.env, db, studioId)
-    || (!!(await coverOf(db, studioId))?.active && (ev.originalsIn === 'drive' || await withoutStoragePlan(db, studioId)))
+    || (!!(await coverOf(db, studioId))?.active && (isDrive || ev.originalsIn === 'drive' || await withoutStoragePlan(db, studioId)))
   if (covered) await assertCovered(db, studioId, wanted.length)
   if (!covered && cost && studio.photosUsed + cost > studio.photosLimit) {
     throw new AppError(402, 'quota_exceeded', 'Photo quota exceeded', `This import needs room for ${cost} photos but your plan has ${Math.max(0, studio.photosLimit - studio.photosUsed)} left. ${moreRoom(c.env)} Or import fewer photos.`)
@@ -117,6 +122,8 @@ export async function startImport(c: Context<AppEnv>, ev: EventRow, userId: stri
     const left = Math.max(0, ev.photoLimit - ev.photoCount)
     throw new AppError(402, 'event_limit_reached', 'Event photo limit reached', `${ev.name} has room for ${left} more ${left === 1 ? 'photo' : 'photos'}. Add a photo pack to this event, or import fewer photos.`)
   }
+
+  if (wanted.length) await saveKind(db, ev, kind)
 
   const now = nowIso()
   let created = 0
