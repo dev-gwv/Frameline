@@ -119,6 +119,10 @@ sample sign-in = Continue with Google, code 123456). Production builds refuse to
   server refusals land there through `askForError` in `useAction`). "Are you sure?": `await confirmFirst({...})` (`lib/confirm.ts`):
   archive, trash, delete album, several photos at once, stop an import, close with photos picked, change the kind, sign out while
   uploading. Undo toasts stay. Never give our costs or the cover numbers as the reason.
+- **Every press on WhatsApp us is kept** (owner, 1 Jan 2027: "Yes, record them"): `useTalkToUs` / `useRecordInterest` (`pages/plan/talkToUs.ts`)
+  → `POST /v1/studio/interest` → an `audit_log` row `interest.whatsapp` (`{want, page}`). Studio AutoPilot's server reads every studio's with
+  `GET .../interest` and shows one call list for both apps at its Platform → Usage. New "ask the team" buttons go through those hooks. The
+  landing page's WhatsApp links are not counted (nobody is signed in there).
 - **An imported original is here only while it is processed** (31 Dec, on whatever the switch says): `storage: drive` +
   `source: drive` photos are copied to R2, faces found in the full-size file, then the original and the 3072 copy are
   deleted (`dropStaged`; `sweepStaged` daily for the leftovers). Imports before that keep their copy.

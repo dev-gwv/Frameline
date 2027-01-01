@@ -802,6 +802,7 @@ export function createHttpApi(options: HttpApiOptions): FramelineHttpApi {
     setOriginalsIn: (eventId, where) => request<PhotoEvent>('PUT', `/v1/events/${enc(eventId)}/originals`, { body: { in: where } }),
 
     // ── Studio: usage, billing ──────────────────────────────────────────────
+    recordInterest: async (input) => { await request<void>('POST', '/v1/studio/interest', { body: input }) },
     getUsageBreakdown: () => get<UsageBreakdown>('/v1/studio/usage/breakdown'),
     requestUsageReport: () => request<UsageReport>('POST', '/v1/studio/usage/report', { idempotent: true }),
     getUsageReport: async () => (await get<{ report: UsageReport | null }>('/v1/studio/usage/report')).report,

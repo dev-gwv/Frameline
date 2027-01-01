@@ -164,6 +164,8 @@ export interface FramelineApi {
   getStudio(): Promise<Studio>
   updateStudio(patch: Partial<Studio>): Promise<Studio>
   getUsage(): Promise<SeedState['usage']>
+  /** Someone pressed WhatsApp us: what they wanted and on which page, for the team's call list. */
+  recordInterest(input: { want: string; page: string }): Promise<void>
   getUsageBreakdown(): Promise<UsageBreakdown>
   requestUsageReport(): Promise<UsageReport>
   getUsageReport(): Promise<UsageReport | null>
@@ -948,6 +950,7 @@ export function createMockApi(persist?: Persistence, opts: { latency?: number } 
         events,
       }
     },
+    async recordInterest() {},
     async requestUsageReport() {
       await wait(latency)
       const report: UsageReport = { id: uid('rep'), status: 'processing', requestedAt: new Date().toISOString() }

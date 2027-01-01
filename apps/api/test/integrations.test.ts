@@ -483,6 +483,29 @@ describe("Studio AutoPilot's plan covers Drive imports", () => {
   })
 })
 
+describe('who pressed WhatsApp us', () => {
+  const list = (token: string, q = '') => call(`/v1/integrations/studioautopilot/interest${q}`, { token })
+
+  it('keeps the studio, the page and what they wanted, and only Studio AutoPilot’s server reads it', async () => {
+    const cid = uid()
+    const { accessToken } = sessionFrom((await sso(await mint({ cid, cname: 'Ask Studio', name: 'Asha' }))).headers.get('location'))
+    const page = `/plan-${cid.slice(0, 8)}`
+    const press = await call('/v1/studio/interest', { token: accessToken, body: { want: 'the Pro plan, paid yearly', page } })
+    expect(press.status).toBe(204)
+    expectProblem(await call('/v1/studio/interest', { token: accessToken, body: { want: '  ', page } }), 422)
+    expectProblem(await call('/v1/studio/interest', { body: { want: 'x', page } }), 401)
+
+    await vi.waitFor(async () => {
+      const r = await list(await mint({ cid: 'platform', purpose: 'api' }), '?days=7')
+      expect(r.status).toBe(200)
+      expect(r.json.items.filter((i: { page: string }) => i.page === page)).toEqual([
+        expect.objectContaining({ companyId: cid, studio: 'Ask Studio', person: 'Asha', want: 'the Pro plan, paid yearly' }),
+      ])
+    })
+    expectProblem(await list(accessToken), 401)
+  })
+})
+
 describe('telling Studio AutoPilot a gallery changed', () => {
   const api = (path: string, token: string, body?: unknown) => call(`/v1/integrations/studioautopilot${path}`, { token, body })
 

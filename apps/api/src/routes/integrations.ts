@@ -1,13 +1,13 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import type { Context } from 'hono'
-import { and, count, desc, eq, isNull, like, sql } from 'drizzle-orm'
+import { and, count, desc, eq, gte, isNull, like, sql } from 'drizzle-orm'
 import { PLANS, TRIAL_PHOTOS } from '@frameline/shared'
 import type { AppEnv } from '../env'
 import { getDb, schema } from '../db/client'
 import { AppError, NotConfigured, NotFound, Unauthorized } from '../lib/errors'
 import { body, createRouter, json, problems } from '../lib/openapi'
 import { verifyPartnerToken, type PartnerClaims } from '../lib/partner-token'
-import { audit } from '../services/audit'
+import { audit, WHATSAPP_ASK } from '../services/audit'
 import { createEvent } from '../services/events'
 import { STUDIO_AUTOPILOT, ensurePartnerStudio, ensurePartnerUser, link, linkedId, projectKey, spendJti } from '../services/partner'
 import { emit } from '../services/realtime'
@@ -352,6 +352,36 @@ integrationRoutes.openapi(createRoute({
 }), async (c) => {
   const claims = await claimsFrom(c, bearerOf(c), 'api')
   return c.json({ linked: !!await linkedId(getDb(c.env.DB), 'studio', claims.cid) }, 200)
+})
+
+integrationRoutes.openapi(createRoute({
+  method: 'get', path: '/integrations/studioautopilot/interest', tags: ['Integrations'], summary: 'Who pressed WhatsApp us, every studio',
+  description: 'For the team\'s call list on Studio AutoPilot\'s platform page (platform admins only there). Newest first, studios that joined Frameline directly included: `companyId` is null for those.',
+  request: { query: z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }) },
+  responses: { 200: json(z.object({ items: z.array(z.object({
+    at: z.string(), studioId: z.string(), companyId: z.string().nullable(), studio: z.string(), person: z.string().nullable(),
+    phone: z.string().nullable(), email: z.string().nullable(), page: z.string(), want: z.string(),
+  })) })), ...problems(401, 422, 501) },
+}), async (c) => {
+  await claimsFrom(c, bearerOf(c), 'api')
+  const a = schema.auditLog
+  const s = schema.studios
+  const u = schema.users
+  const l = schema.partnerLinks
+  const since = new Date(Date.now() - c.req.valid('query').days * 86_400_000).toISOString()
+  const rows = await getDb(c.env.DB)
+    .select({ at: a.at, meta: a.meta, studioId: s.id, studio: s.name, phone: s.phone, studioEmail: s.email, person: u.name, email: u.email, companyId: l.externalId })
+    .from(a)
+    .innerJoin(s, eq(s.id, a.studioId))
+    .leftJoin(u, eq(u.id, a.userId))
+    .leftJoin(l, and(eq(l.provider, STUDIO_AUTOPILOT), eq(l.kind, 'studio'), eq(l.localId, s.id)))
+    .where(and(eq(a.action, WHATSAPP_ASK), gte(a.at, since)))
+    // One row a press, even when two companies share the studio.
+    .groupBy(a.id).orderBy(desc(a.at)).limit(1000)
+  return c.json({ items: rows.map((r) => ({
+    at: r.at, studioId: r.studioId, companyId: r.companyId, studio: r.studio, person: r.person || null,
+    phone: r.phone || null, email: r.email || r.studioEmail || null, page: String(r.meta?.page ?? ''), want: String(r.meta?.want ?? ''),
+  })) }, 200)
 })
 
 // ── Google Drive import from Studio AutoPilot's own screen ──────────────────

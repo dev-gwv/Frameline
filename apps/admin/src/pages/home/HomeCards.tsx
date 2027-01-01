@@ -7,6 +7,7 @@ import { useStudio, useUsage } from '../../lib/queries'
 import { useServerFeatures } from '../../lib/api'
 import { GALLERY_URL } from '../../lib/url'
 import { trialLine } from '../plan/planLine'
+import { useRecordInterest } from '../plan/talkToUs'
 
 const title = 'font-sans text-[15px] font-extrabold tracking-normal'
 
@@ -100,12 +101,13 @@ export function HelpCard() {
   // Support's WhatsApp comes from the server (SUPPORT_WHATSAPP); without one, Help is the way in.
   const { supportWhatsapp } = useServerFeatures()
   const wa = supportWhatsapp?.replace(/\D/g, '')
+  const record = useRecordInterest()
   return (
     <Card>
       <h2 className={title}>Need a hand?</h2>
       <p className="mb-2.5 mt-0.5 text-[13px] text-ink-2">Guides and videos in English and हिन्दी, and the team when you need a person.</p>
       <div className="flex flex-wrap gap-2">
-        {wa && <Button size="sm" className="max-sm:h-10" icon={<MessageCircle size={13} />} onClick={() => window.open(`https://wa.me/${wa.length === 10 ? `91${wa}` : wa}?text=${encodeURIComponent('Hi Frameline, I need help with ')}`, '_blank', 'noopener')}>WhatsApp us</Button>}
+        {wa && <Button size="sm" className="max-sm:h-10" icon={<MessageCircle size={13} />} onClick={() => { record('help'); window.open(`https://wa.me/${wa.length === 10 ? `91${wa}` : wa}?text=${encodeURIComponent('Hi Frameline, I need help with ')}`, '_blank', 'noopener') }}>WhatsApp us</Button>}
         <Link to="/support" className="inline-flex h-[30px] items-center gap-1.5 rounded-control px-[11px] text-[12.5px] font-bold text-ink-2 hover:bg-sunk hover:text-ink max-sm:h-10">
           <LifeBuoy size={13} aria-hidden />Help centre
         </Link>

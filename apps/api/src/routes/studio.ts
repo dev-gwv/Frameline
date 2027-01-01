@@ -14,7 +14,7 @@ import { idempotent } from '../middleware/idempotency'
 import {
   HandleCheck, MembershipView, Role, Studio, StudioPatch, TeamMember, Usage, User, WatermarkPatch, WatermarkSettings, Website, WebsitePatch,
 } from '../schemas/domain'
-import { audit } from '../services/audit'
+import { audit, WHATSAPP_ASK } from '../services/audit'
 import { getMailer } from '../services/mailer'
 import { normalizeEmail } from '../services/provisioning'
 import { emit } from '../services/realtime'
@@ -134,6 +134,18 @@ studioRoutes.openapi(createRoute({
   const { studioId, role } = membershipOf(c)
   const cover = await coverOf(db, studioId)
   return c.json({ ...usageOut(await loadStudio(db, studioId)), ...(role === 'uploader' ? { walletCredits: 0 } : {}), ...(cover ? { saCover: cover } : {}), storage: await driveOnly(c.env, db, studioId) ? 'drive' as const : 'frameline' as const }, 200)
+})
+
+studioRoutes.openapi(createRoute({
+  method: 'post', path: '/studio/interest', tags: ['Billing'], summary: 'Someone pressed WhatsApp us', security,
+  description: 'Kept so the team knows who to call: the studio, the page and what they wanted. WhatsApp opens whether or not this is saved, and pressing is not proof a message was sent.',
+  middleware: [requireStudio('uploader')] as const,
+  request: { body: body(z.object({ want: z.string().trim().min(1).max(200), page: z.string().trim().max(200).default('') })) },
+  responses: { 204: { description: 'Saved' }, ...problems(401, 403, 422) },
+}), async (c) => {
+  const { studioId } = membershipOf(c)
+  audit(c, WHATSAPP_ASK, { type: 'studio', id: studioId }, c.req.valid('json'))
+  return c.body(null, 204)
 })
 
 studioRoutes.openapi(createRoute({
